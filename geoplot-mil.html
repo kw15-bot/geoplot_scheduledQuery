@@ -1076,7 +1076,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.5.3';
+const APP_VERSION = 'v5.5.4';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1182,6 +1182,7 @@ function pdfHideSelectors(){
 // v4.9.0: データの暗号化の形 v2(塊ごと)を読めるように(リポジトリが膨らまないように。data_crypt.py)
 // v4.9.1: 微博の投稿を押すと、記事の画面で本文と写真を出す(元の投稿へはその上のボタンから。ユーザー指示)
 // v4.9.2: 翻訳を速く(段落をまとめて問い合わせ・内蔵翻訳は並べて・同じ記事は覚えておく)
+// v5.5.4: 報道の翻訳を失敗しにくく(順に送る・送り直す・別の窓口)。失敗したらボタンに「翻訳できず・再試行」
 // v5.5.3: NOTAM の FIR は最初から全部にチェック(外したものを隠す)。航行警報の海事局(Archive・All)も同じチェックボックスに
 // v5.5.2: 距離計測中は図形をクリックしても選択にならず、計測の頂点になる(図形より計測を優先)
 // v5.5.1: NOTAM の単体PDFでも「ラベルも出力」で NOTAM 番号が出るように(単体PDFは番号なしで描き直していた)
@@ -3692,13 +3693,17 @@ function renderNewsArticle(it, art){
 // ---- 翻訳(v4.8.0) ----
 // 訳す所: 見出し・副題・引題・著者・写真の説明・本文。原文は data-orig に持ち、「原文」で戻す
 const NA_TR_SEL = 'h2, .na-sub, .na-guide, .na-author, figcaption, .na-p';
-let naTrState = 'orig';                // 'orig' | 'busy' | 'ja'
+let naTrState = 'orig';                // 'orig' | 'busy' | 'ja' | 'fail'
+let naTrError = '';
+// v5.5.4: 失敗したときはボタンに「翻訳できず・再試行」と出し、理由はボタンに指を置く/マウスを乗せると出る
+// (スマホでは画面下のログが見えず、失敗しても何も起きないように見えていた)
 function naTrButton(){
   const b = $('#btnNewsArticleTr');
-  b.textContent = naTrState === 'ja' ? '原文' : naTrState === 'busy' ? '翻訳中…' : '翻訳';
+  b.textContent = naTrState === 'ja' ? '原文' : naTrState === 'busy' ? '翻訳中…' : naTrState === 'fail' ? '翻訳できず・再試行' : '翻訳';
+  b.title = naTrState === 'fail' ? '翻訳できませんでした: ' + naTrError : '';
   b.disabled = naTrState === 'busy';
 }
-function naTrReset(){ naTrState = 'orig'; naTrButton(); }
+function naTrReset(){ naTrState = 'orig'; naTrError = ''; naTrButton(); }
 // v4.9.2: 速くする(ユーザー指示)。内蔵の翻訳は並べて、Google は段落を改行でつないで数本の問い合わせにまとめる(以前は1段落ずつ)
 async function translateBatch(texts, src){
   // 1) Chrome 内蔵の翻訳(端末内)。すぐ使えるときだけ
@@ -3711,7 +3716,9 @@ async function translateBatch(texts, src){
       }
     }catch(e){ console.warn('Translator API', e); }
   }
-  // 2) Google 翻訳の無料の窓口。段落を改行でつなぎ、約4000字ごとに1回(POST)。並べて投げ、改行で段落に戻す
+  // 2) Google 翻訳の無料の窓口。段落を改行でつなぎ、約4000字ごとに1回(POST)。改行で段落に戻す
+  // v5.5.4: スマホ(携帯の回線は大勢で同じ IP を使う)で「問い合わせが多すぎる」と断られることがあったので、
+  //   組は1つずつ順に送り、失敗したら待って2回まで送り直し、それでもだめなら別の窓口(clients5)で試す
   const groups = [];
   let cur = [], len = 0;
   texts.forEach((t, i) => {
@@ -3721,22 +3728,41 @@ async function translateBatch(texts, src){
   });
   if (cur.length) groups.push(cur);
   const out = texts.slice();
-  await Promise.all(groups.map(async g => {
-    const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ja&dt=t', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: 'q=' + encodeURIComponent(g.map(x => x.t).join('\n')),
-    });
-    if (!r.ok) throw new Error(`翻訳 HTTP ${r.status}`);
-    const j = await r.json();
-    const lines = (j[0] || []).map(seg => seg[0] || '').join('').split('\n');
+  for (const g of groups){
+    const lines = (await gtxTranslate(g.map(x => x.t).join('\n'))).split('\n');
     if (lines.length === g.length) g.forEach((x, k) => { out[x.i] = lines[k]; });
-    else await Promise.all(g.map(async x => {              // 行の数が合わないときだけ、その組を1段落ずつ
-      const r2 = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ja&dt=t&q=' + encodeURIComponent(x.t));
-      const j2 = await r2.json();
-      out[x.i] = (j2[0] || []).map(seg => seg[0]).join('');
-    }));
-  }));
+    else for (const x of g) out[x.i] = await gtxTranslate(x.t);   // 行の数が合わないときだけ、その組を1段落ずつ
+  }
   return out;
+}
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+async function gtxTranslate(q){
+  let last = null;
+  for (let a = 0; a < 3; a++){
+    if (a) await sleep(800 * a);
+    try{
+      const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ja&dt=t', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: 'q=' + encodeURIComponent(q),
+      });
+      if (!r.ok) throw new Error(r.status === 429 ? '問い合わせが多すぎると断られた(HTTP 429)' : `HTTP ${r.status}`);
+      const j = await r.json();
+      return (j[0] || []).map(seg => seg[0] || '').join('');
+    }catch(e){ last = e; }
+  }
+  // 別の窓口(Chrome の辞書拡張が使うもの)。POST で送り、訳文の配列が返る
+  try{
+    const r = await fetch('https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=ja', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body: 'q=' + encodeURIComponent(q),
+    });
+    if (r.ok){
+      const j = await r.json();
+      const t = Array.isArray(j) ? (Array.isArray(j[0]) ? j[0][0] : j[0]) : null;
+      if (typeof t === 'string') return t;
+    }
+  }catch(e){}
+  throw last || new Error('翻訳の窓口に届かない');
 }
 // 同じ記事は2回目から訳し直さない(画面を閉じても、ページを読み直すまで覚えておく)
 const naTrCache = new Map();
@@ -3760,7 +3786,7 @@ $('#btnNewsArticleTr').addEventListener('click', async ()=>{
   }catch(err){
     console.error(err);
     logLine('翻訳できませんでした: ' + err.message, 'l-err');
-    naTrState = 'orig';
+    naTrState = 'fail'; naTrError = (err && err.message) || String(err);
   }
   naTrButton();
 });
