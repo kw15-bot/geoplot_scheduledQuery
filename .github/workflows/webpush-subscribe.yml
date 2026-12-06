@@ -38,7 +38,7 @@ jobs:
       - name: Subscribe or test
         env:
           VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}     # 2026-12-06: 試しの通知は ntfy にも送る
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || secrets.NTFY_TOPICS }}     # 2026-12-06: 試しの通知は ntfy にも送る
           CODE: ${{ github.event.inputs.code }}
         run: |
           pip install -q cryptography
