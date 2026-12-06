@@ -70,6 +70,24 @@ class WebPushTest(unittest.TestCase):
         mix = W.build_payload([("news:a", "x"), ("msa:https://m/1", "y"), ("notam:ZBBBYNYX|A1/26|x", "z")])
         self.assertEqual(mix["title"], "新しいNOTAM / 航行警報 / 報道")
 
+    def test_send_ntfy(self):
+        """2026-12-06: NTFY_TOPIC があれば ntfy に1行とリンクを送る。無ければ何もしない。"""
+        import os
+        sent = []
+        post = lambda url, data, h: (sent.append((url, json.loads(data))), 200)[1]
+        old = os.environ.pop("NTFY_TOPIC", None)
+        try:
+            self.assertIsNone(W.send_ntfy({"title": "新しいNOTAM", "url": "https://x/"}, post=post))
+            os.environ["NTFY_TOPIC"] = "topic-abc"
+            self.assertEqual(W.send_ntfy({"title": "新しいNOTAM", "body": "", "url": "https://x/#push=1"}, post=post), 200)
+            url, m = sent[0]
+            self.assertTrue(url.endswith("/"))
+            self.assertEqual((m["topic"], m["message"], m["click"]), ("topic-abc", "新しいNOTAM", "https://x/#push=1"))
+        finally:
+            os.environ.pop("NTFY_TOPIC", None)
+            if old is not None:
+                os.environ["NTFY_TOPIC"] = old
+
     def test_payload_tag_differs_each_time(self):
         """2026-12-06: iPhone は同じ tag の通知を黙って置き換えるので、通知ごとに tag を変える。"""
         from unittest import mock

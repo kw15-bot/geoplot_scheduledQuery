@@ -104,6 +104,7 @@ jobs:
         continue-on-error: true
         env:
           VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}     # 2026-12-06: ntfy にも送る(未設定なら送らない)
         run: |
           python data_crypt.py decrypt notam_out/notam_cn.geojson.enc msa_out/military.geojson.enc layers/webpush_vapid.json.enc
           python webpush.py send --news news_out/news.json --notam notam_out/notam_cn.geojson --msa msa_out/military.geojson
