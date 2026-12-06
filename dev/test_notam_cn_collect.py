@@ -762,6 +762,39 @@ class TextOverQlineCircle20261125(unittest.TestCase):
         self.assertEqual(len(ok), 6)        # 交差しないなら書かれたとおり
 
 
+class NamedVertexAreas20261206(unittest.TestCase):
+    """2026-12-06: 座標と地点名(航法施設・ウェイポイント)が混ざった区域・帯。地点名は AIP 索引で引く。"""
+    @classmethod
+    def setUpClass(cls):
+        R = C.notam_route_segments
+        pts = {"ZUH": (22.0, 113.4, "VOR"), "GURIN": (21.75, 113.25, "WPT"), "SIERA": (21.6, 113.45, "WPT"),
+               "SADAN": (38.0, 86.0, "WPT"), "DJQ": (37.0, 83.0, "VOR"), "JSG": (39.85, 98.34, "VOR"),
+               "DUMIN": (38.5, 100.5, "WPT"), "MAGOD": (39.0, 99.5, "WPT"), "NUKTI": (39.5, 98.8, "WPT"), "ALGOT": (38.3, 99.9, "WPT")}
+        cls.idx = R.RouteIndex({"points": {k: [k, v[0], v[1], v[2]] for k, v in pts.items()}})
+
+    def rings(self, e):
+        return C.named_vertex_rings(e, self.idx)
+
+    def test_bounded_by_with_navaid_and_waypoints(self):
+        r = self.rings("BOUNDED BY: LIANSHENGWEI 'ZUH' VOR/DME-N220216E1130000-GURIN-N213000E1130000-N213000E1130830-SIERA ,BACK TO START.")
+        self.assertEqual(len(r), 1)
+        self.assertEqual(r[0][0], [113.4, 22.0])
+        self.assertEqual(len(r[0]), 7)
+
+    def test_each_side_band(self):
+        r = self.rings("THE AREA WITHIN SADAN-N384115E0853942-YUDU VOR'DJQ'- N364821E0814512 WITH EACH SIDE OF 30KM CLSD")
+        self.assertEqual(len(r), 1)
+        self.assertEqual(len(r[0]), 9)              # 4点の線の両側の帯
+
+    def test_unquoted_vor_and_closing_coordinate(self):
+        r = self.rings("SEGMENT WI FLW AREA N375840E1010737- DUMIN - MAGOD - NUKTI -JIAYUGUAN VOR JSG - ALGOT - N375840E1010737 CLSD")
+        self.assertEqual(len(r[0]), 7)
+
+    def test_not_an_area(self):
+        self.assertEqual(self.rings("FLW SEGMENT OF ATS RTE CLSD: B215:ALGOT-NUKTI-DUMIN, W66:MAGOD-N375840E1010737-ALGOT."), [])
+        self.assertEqual(self.rings("BOUNDED BY: ZUH-UNKNO-N220216E1130000 BACK TO START"), [])     # 索引に無い地点があれば作らない
+
+
 class RouteSegments(unittest.TestCase):
     """航空路の区間閉鎖 -> 線(notam_route_segments.py)。索引は合成データなので鍵が無くても動く。"""
 
