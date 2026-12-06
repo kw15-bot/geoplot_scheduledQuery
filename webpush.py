@@ -281,6 +281,9 @@ def weibo_cookie_reminder(news, state, now=None):
 
 
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+# 2026-12-06(ユーザー指示「ホーム画面アプリへの通知は止めて」): 通知は ntfy だけにする。ホーム画面アプリ(PWA)への
+# Web Push は送らない(登録の一覧 news_out/push_subs.json は消さずに残す。戻すときは True に)
+WEB_PUSH_ENABLED = False
 
 
 def send_ntfy(payload, post=None):
@@ -372,11 +375,12 @@ def main(argv=None):
         print(f"登録しました(登録数 {len(subs['subs'])})。確認の通知: {'送りました' if ok else '送れませんでした'}")
         return 0 if ok else 1
 
-    if not subs["subs"]:
-        print("登録している端末がありません")
+    active = subs["subs"] if WEB_PUSH_ENABLED else []     # Web Push を送る端末(止めているときは無し)
+    if not active:
+        print("Web Push: 送らない(止めている、または登録している端末がない)")
         if a.cmd == "test" and not os.environ.get("NTFY_TOPIC", "").strip():
             return 1
-    vapid = load_vapid() if subs["subs"] else None
+    vapid = load_vapid() if active else None
     if a.cmd == "test":
         # 2026-10-23: データがあれば、今ある NOTAM・航行警報・報道を1件ずつ使って本物と同じ形で送る(押すとそれが🔔に出る)
         load = lambda p: _load_json(p, None) if p and Path(p).exists() else None
@@ -387,11 +391,14 @@ def main(argv=None):
         payload = build_payload(sample) if sample else {"title": "試しの通知", "body": "警報状況表示からの通知のテストです。",
                                                         "url": VIEWER_URL}
         payload["tag"] = f"geoplot-test-{int(time.time())}"   # 2026-12-06: 試しの通知も毎回別の tag(同じだと iPhone が黙って置き換える)
-        keep, ok = send_all(payload, vapid, subs["subs"]) if subs["subs"] else ([], 0)
         print(f"[test] {payload['title']} / {payload['body']!r}")
-        subs["subs"] = keep
-        _save_json(SUBS_FILE, subs)
-        print(f"送りました: {ok}/{len(keep)}")
+        if active:
+            keep, ok = send_all(payload, vapid, active)
+            subs["subs"] = keep
+            _save_json(SUBS_FILE, subs)
+            print(f"送りました: {ok}/{len(keep)}")
+        else:
+            ok = 0
         nt = send_ntfy(payload)
         if nt is not None:
             print(f"ntfy: {'送りました' if nt == 200 else f'送れませんでした(HTTP {nt})'}")
@@ -402,8 +409,8 @@ def main(argv=None):
     news, notam, msa = load(a.news), load(a.notam), load(a.msa)
     state0 = _load_json(STATE_FILE, {})
     reminder = weibo_cookie_reminder(news, state0)
-    if reminder and subs["subs"]:
-        keep, ok = send_all(reminder, vapid, subs["subs"])
+    if reminder and active:
+        keep, ok = send_all(reminder, vapid, active)
         print(f"[webpush] {reminder['title']} → {ok}/{len(subs['subs'])} 台に送った")
     if reminder:
         nt = send_ntfy(reminder)
@@ -417,8 +424,8 @@ def main(argv=None):
     new = pick_new(events, state)
     if new:
         payload = build_payload(new)
-        if subs["subs"]:
-            keep, ok = send_all(payload, vapid, subs["subs"])
+        if active:
+            keep, ok = send_all(payload, vapid, active)
             print(f"[webpush] {payload['title']} → {ok}/{len(subs['subs'])} 台に送った")
             if len(keep) != len(subs["subs"]):
                 subs["subs"] = keep
