@@ -86,14 +86,14 @@ class LlamaReader:
     def __init__(self, model_path, threads=4):
         from llama_cpp import Llama
         self.name = Path(model_path).name
-        self.llm = Llama(model_path=str(model_path), n_ctx=4096, n_threads=threads, verbose=False, seed=0)
+        self.llm = Llama(model_path=str(model_path), n_ctx=8192, n_threads=threads, verbose=False, seed=0)
 
     def __call__(self, e_text):
         msgs = [{"role": "system", "content": SYSTEM}]
         for q, a in EXAMPLES:
             msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": json.dumps(a)}]
         msgs.append({"role": "user", "content": e_text})
-        out = self.llm.create_chat_completion(messages=msgs, temperature=0, max_tokens=900,
+        out = self.llm.create_chat_completion(messages=msgs, temperature=0, max_tokens=3000,
                                               response_format={"type": "json_object", "schema": SCHEMA})
         return out["choices"][0]["message"]["content"]
 
