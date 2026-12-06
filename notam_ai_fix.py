@@ -249,6 +249,27 @@ def candidates(active, numbers=None, retry=False):
     return out
 
 
+def _first_ring(g):
+    if not g or g.get("type") not in ("Polygon", "MultiPolygon"):
+        return None
+    return g["coordinates"][0] if g["type"] == "Polygon" else g["coordinates"][0][0]
+
+
+def _compare(old, new):
+    """試験用: それまでの図形(読み取りで作ったもの)と比べた差。"""
+    a, b = _first_ring(old), _first_ring(new)
+    if not a or not b:
+        return ""
+    try:
+        d = C.nm_between(C.ring_centroid(a), C.ring_centroid(b))
+        ra = ring_area_km2(b) / max(ring_area_km2(a), 1e-9)
+    except Exception:  # noqa: BLE001
+        return ""
+    n_old = len(old["coordinates"]) if old["type"] == "MultiPolygon" else 1
+    n_new = len(new["coordinates"]) if new["type"] == "MultiPolygon" else 1
+    return f" / 読み取りとの差: 中心 {d:.1f}NM・面積比 {ra:.2f}・図形数 {n_old}→{n_new}"
+
+
 def run(active, reader, idx, limit=8, numbers=None, retry=False, model_name="", log=print):
     """対象を AI に読ませて、通ったものを active に書き込む。[(番号, "accepted"|"rejected", 内容)] を返す。"""
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -268,13 +289,14 @@ def run(active, reader, idx, limit=8, numbers=None, retry=False, model_name="", 
             results.append((num, "rejected", str(ex)))
             log(f"[ai] {num}: 使わない — {ex} / 答え {answer[:200]}")
             continue
+        cmp = _compare(rec.get("geometry"), geom) if numbers else ""
         rec["geometry"], rec["geometry_source"] = geom, SOURCE
         qc = C.parse_qline_coord(rec.get("coordinates"))
         ring = geom["coordinates"][0] if geom["type"] == "Polygon" else geom["coordinates"][0][0]
         rec["qline_offset_nm"] = round(C.nm_between(C.ring_centroid(ring), qc), 1) if qc else None
         rec["ai"] = {"status": "accepted", "model": model_name, "at": now, "shapes": desc}
         results.append((num, "accepted", json.dumps(desc, ensure_ascii=False)))
-        log(f"[ai] {num}: 地図にした — {json.dumps(desc, ensure_ascii=False)}")
+        log(f"[ai] {num}: 地図にした — {json.dumps(desc, ensure_ascii=False)}{cmp}")
     return results
 
 
