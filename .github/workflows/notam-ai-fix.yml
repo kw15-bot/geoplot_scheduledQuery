@@ -24,10 +24,10 @@ on:
         required: false
         default: false
       model:
-        description: "AI モデル(3b: 速い・既定 / 7b: 賢いが遅い、約4.7GB)"
+        description: "AI モデル(7b: 既定・Apache 2.0・約4.7GB / 3b: 速いが Qwen Research ライセンス)"
         type: choice
         options: ["3b", "7b"]
-        default: "3b"
+        default: "7b"
       retry:
         description: "前に不採用だったものも読み直す"
         type: boolean
@@ -52,7 +52,7 @@ jobs:
       IN_LIMIT: ${{ inputs.limit || '8' }}
       IN_RETRY: ${{ inputs.retry && '--retry' || '' }}
       IN_DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
-      IN_MODEL: ${{ inputs.model || vars.NOTAM_AI_MODEL || '3b' }}
+      IN_MODEL: ${{ inputs.model || vars.NOTAM_AI_MODEL || '7b' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -99,7 +99,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/models
-          key: qwen2.5-${{ inputs.model || vars.NOTAM_AI_MODEL || '3b' }}-instruct-q4_k_m-v1
+          key: qwen2.5-${{ inputs.model || vars.NOTAM_AI_MODEL || '7b' }}-instruct-q4_k_m-v1
 
       - name: Get model and runtime
         if: steps.list.outputs.n != '0'

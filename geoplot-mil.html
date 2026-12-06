@@ -182,6 +182,7 @@ body{
 /* NOTAMのカードは航行警報側と同じ.warn-item.milをそのまま使う(状態の違いは.validity-badgeの色で出す)。 */
 .notam-tag{font-family:var(--mono);font-size:9.5px;padding:1px 6px;border-radius:4px;display:inline-block;margin-top:6px;margin-right:4px;}
 .notam-tag.qline{background:transparent;color:var(--text-faint);border:1px dashed var(--border-bright);}
+.notam-tag.ai{background:transparent;color:var(--text-faint);border:1px dotted var(--border);opacity:.8;}
 .status-pill{
   font-family:var(--mono);font-size:11px;letter-spacing:.06em;
   display:flex;align-items:center;gap:7px;
@@ -1076,7 +1077,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.5.5';
+const APP_VERSION = 'v5.5.6';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1183,6 +1184,7 @@ function pdfHideSelectors(){
 // v4.9.1: 微博の投稿を押すと、記事の画面で本文と写真を出す(元の投稿へはその上のボタンから。ユーザー指示)
 // v4.9.2: 翻訳を速く(段落をまとめて問い合わせ・内蔵翻訳は並べて・同じ記事は覚えておく)
 // v5.5.5: AI が補った NOTAM の面(geometry_source ai-polygon)も一覧・地図に出す(見た目は他の面と同じ)
+// v5.5.6: AI が補った面に控えめな目印(一覧カードに薄い「AI読取」タグ、ポップアップに薄い1行)。地図の線はそのまま
 // v5.5.4: 報道の翻訳を失敗しにくく(順に送る・送り直す・別の窓口)。失敗したらボタンに「翻訳できず・再試行」
 // v5.5.3: NOTAM の FIR は最初から全部にチェック(外したものを隠す)。航行警報の海事局(Archive・All)も同じチェックボックスに
 // v5.5.2: 距離計測中は図形をクリックしても選択にならず、計測の頂点になる(図形より計測を優先)
@@ -5289,7 +5291,8 @@ function notamPopupHtml(f){
   const period = (p.valid_start || p.valid_end)
     ? `<div class="pop-mono">有効期間 (UTC): ${esc(notamPeriodUtc(p))}</div>` : '';
   const srcNote = (p.geometry_source || '').startsWith('qline')
-    ? `<div class="pop-mono" style="color:var(--amber);">図形はQ項からの推定（${esc(p.geometry_source)}${p.qline_offset_nm ? `・中心ずれ約${Math.round(p.qline_offset_nm)}NM` : ''}）</div>` : '';
+    ? `<div class="pop-mono" style="color:var(--amber);">図形はQ項からの推定（${esc(p.geometry_source)}${p.qline_offset_nm ? `・中心ずれ約${Math.round(p.qline_offset_nm)}NM` : ''}）</div>`
+    : p.geometry_source === 'ai-polygon' ? `<div class="pop-mono" style="color:var(--text-faint);font-size:10px;">図形は AI が本文から読み取り（自動確認済み）</div>` : '';
   const rawText = p.raw_text ? `<div class="pop-mono" style="white-space:pre-wrap;max-height:160px;overflow-y:auto;margin-top:6px;">${esc(p.raw_text)}</div>` : '';
   return `<div class="pop-title">${esc(p.number || notamHeading(f))}</div>`
     + `<div class="pop-mono">FIR: ${esc(notamFirTokens(f).join(' '))}</div>`
@@ -5454,6 +5457,7 @@ function renderNotamList(){
       <div class="validity-badge ${badgeClass}">有効期間 (UTC) ・ ${esc(period)}</div>
       ${notamRevokedText(p) ? `<div class="validity-badge archive">${esc(notamRevokedText(p))}</div>` : ''}
       ${(p.geometry_source||'').startsWith('qline') ? `<span class="notam-tag qline">Q項推定図形</span>` : ''}
+      ${p.geometry_source === 'ai-polygon' ? `<span class="notam-tag ai">AI読取</span>` : ''}
       ${mapToggleHtml}
       ${notamActionButtonsHtml(f, false)}`;
     if (f.geometry){
