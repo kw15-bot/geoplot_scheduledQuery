@@ -23,6 +23,11 @@ on:
         type: boolean
         required: false
         default: false
+      model:
+        description: "AI モデル(3b: 速い・既定 / 7b: 賢いが遅い、約4.7GB)"
+        type: choice
+        options: ["3b", "7b"]
+        default: "3b"
       retry:
         description: "前に不採用だったものも読み直す"
         type: boolean
@@ -47,6 +52,7 @@ jobs:
       IN_LIMIT: ${{ inputs.limit || '8' }}
       IN_RETRY: ${{ inputs.retry && '--retry' || '' }}
       IN_DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+      IN_MODEL: ${{ inputs.model || vars.NOTAM_AI_MODEL || '3b' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -93,16 +99,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/models
-          key: qwen2.5-3b-instruct-q4_k_m-v1
+          key: qwen2.5-${{ inputs.model || vars.NOTAM_AI_MODEL || '3b' }}-instruct-q4_k_m-v1
 
       - name: Get model and runtime
         if: steps.list.outputs.n != '0'
         run: |
           mkdir -p "$RUNNER_TEMP/models"
-          M="$RUNNER_TEMP/models/qwen2.5-3b-instruct-q4_k_m.gguf"
+          if [ "$IN_MODEL" = "7b" ]; then
+            M="$RUNNER_TEMP/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+            URL=https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf
+          else
+            M="$RUNNER_TEMP/models/qwen2.5-3b-instruct-q4_k_m.gguf"
+            URL=https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
+          fi
           if [ ! -s "$M" ]; then
-            curl -fL --retry 4 -o "$M" \
-              https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
+            curl -fL --retry 4 -o "$M" "$URL"
           fi
           ls -la "$RUNNER_TEMP/models"
           echo "AI_MODEL=$M" >> "$GITHUB_ENV"
