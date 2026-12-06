@@ -340,7 +340,7 @@ def main(argv=None):
         subs["subs"] = [x for x in subs["subs"] if x["endpoint"] != sub["endpoint"]] + [sub]
         _save_json(SUBS_FILE, subs)
         keep, ok = send_all({"title": "通知の登録ができました", "body": "警報状況表示の新着をこの端末に送ります。",
-                             "url": VIEWER_URL, "tag": "geoplot-test"}, load_vapid(), [sub])
+                             "url": VIEWER_URL, "tag": f"geoplot-test-{int(time.time())}"}, load_vapid(), [sub])
         print(f"登録しました(登録数 {len(subs['subs'])})。確認の通知: {'送りました' if ok else '送れませんでした'}")
         return 0 if ok else 1
 
@@ -358,7 +358,7 @@ def main(argv=None):
             sample += evs[:1]
         payload = build_payload(sample) if sample else {"title": "試しの通知", "body": "警報状況表示からの通知のテストです。",
                                                         "url": VIEWER_URL}
-        payload["tag"] = "geoplot-test"
+        payload["tag"] = f"geoplot-test-{int(time.time())}"   # 2026-12-06: 試しの通知も毎回別の tag(同じだと iPhone が黙って置き換える)
         keep, ok = send_all(payload, vapid, subs["subs"])
         print(f"[test] {payload['title']} / {payload['body']!r}")
         subs["subs"] = keep
