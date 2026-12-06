@@ -21,6 +21,7 @@ ai.status="rejected" と理由を残し、同じ NOTAM を毎日読み直さな�
   AIPDS_INDEX(地点名を座標にする索引)が無いと、地点名を含む形は作れない(座標だけの形は作れる)。
 """
 import argparse
+import html
 import datetime as dt
 import json
 import math
@@ -56,6 +57,7 @@ SCHEMA = {
 
 SYSTEM = """You read aviation NOTAM text and list the map shapes it defines. Answer with JSON only.
 Rules:
+- List EVERY point between "BOUNDED BY" (or "WI") and "BACK TO START" in the written order; never skip or invent one.
 - Copy every point exactly as written in the text: a coordinate like N220216E1130000 or 2210N11320E, or a point name.
 - For a navigation aid written like NAME 'ABC' VOR/DME or NAME VOR ABC, use its 2-3 letter identifier ABC.
 - A closed area is {"kind":"polygon","points":[...]} with the points in the written order (do not repeat the first point at the end).
@@ -107,11 +109,23 @@ def _text_coords(e_text):
 
 
 def _words(e_text):
-    t = C.clean_e_text(e_text).upper()
+    t = html.unescape(C.clean_e_text(html.unescape(e_text or ""))).upper()
     t = C.notam_route_segments._NAVAID.sub(r"\1 ", t)
     t = C._NAVAID_QUOTED_FIRST.sub(r"\1 ", t)
     t = C._NAVAID_NO_QUOTE.sub(r"\1 ", t)
     return set(re.findall(r"[A-Z0-9]+", t)) | set(re.findall(r"'([A-Z0-9]{2,3})'", t))
+
+
+def prep_text(e_text):
+    """AI に渡す前に本文を整える: &apos; などを戻し、改行・空白をまとめ、航法施設は識別記号だけにする
+    (LIANSHENGWEI 'ZUH' VOR/DME → ZUH)。座標・地点名の並びはそのまま。"""
+    t = html.unescape(C.clean_e_text(html.unescape(e_text or ""))).upper()
+    t = re.sub(r"\s+", " ", t)
+    t = C.notam_route_segments._NAVAID.sub(r"\1 ", t)
+    t = C._NAVAID_QUOTED_FIRST.sub(r"\1 ", t)
+    t = C._NAVAID_NO_QUOTE.sub(r"\1 ", t)
+    t = re.sub(r" *- *", "-", t)
+    return re.sub(r"\s+", " ", t).strip()
 
 
 class Rejected(Exception):
@@ -242,7 +256,7 @@ def run(active, reader, idx, limit=8, numbers=None, retry=False, model_name="", 
     for rid, rec, e in candidates(active, numbers, retry)[:limit]:
         num = rec.get("number")
         try:
-            answer = reader(e)
+            answer = reader(prep_text(e))
         except Exception as ex:  # noqa: BLE001
             results.append((num, "error", str(ex)))
             log(f"[ai] {num}: AI の実行に失敗 {ex}")
