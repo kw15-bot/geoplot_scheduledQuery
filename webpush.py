@@ -223,8 +223,11 @@ def build_payload(new):
         prefix = {"NOTAM": "notam:", "航行警報": "msa:", "報道": "news:"}[name]
         if any(k.startswith(prefix) for k, _ in new):
             kinds.append(name)
+    # 2026-12-06: tag は通知ごとに変える。iPhone は同じ tag の通知が通知センターに残っていると、新しい通知でそれを
+    # 黙って置き換える(バナーも音も出ない。renotify は iPhone では効かない)ため、1通目を消さずにいると以後の通知が
+    # 「止まった」ように見えていた
     return {"title": "新しい" + " / ".join(kinds), "body": "", "url": VIEWER_URL + "#push=" + viewer_keys_param(new),
-            "tag": "geoplot-new"}
+            "tag": f"geoplot-new-{int(time.time())}"}
 
 
 MAX_URL_KEYS_CHARS = 2000     # 通知の中身は 4KB まで。URL に載せるキーはこの長さまで(多いときは新しい順に先頭から)
@@ -274,7 +277,7 @@ def weibo_cookie_reminder(news, state, now=None):
         return None
     sent["kinds"].append(kind)
     state["weibo_reminder"] = sent
-    return {"title": body, "body": "", "url": WEIBO_SECRET_URL, "tag": "geoplot-weibo-cookie"}   # 通知は1行だけ(2026-10-23 の決まり)
+    return {"title": body, "body": "", "url": WEIBO_SECRET_URL, "tag": f"geoplot-weibo-{kind}-{key}"}   # 通知は1行だけ(2026-10-23 の決まり)
 
 
 def _load_json(path, default):

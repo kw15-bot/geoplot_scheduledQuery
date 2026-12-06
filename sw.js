@@ -7,7 +7,8 @@ self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || '警報状況表示', {
-    body: d.body || '', tag: d.tag || 'geoplot', renotify: true,
+    // 2026-12-06: tag が無いときも通知ごとに変える(iPhone は同じ tag だと黙って置き換え、バナー・音が出ない)
+    body: d.body || '', tag: d.tag || ('geoplot-' + Date.now()), renotify: true,
     icon: 'icon-192.png', badge: 'icon-192.png', data: { url: d.url || './geoplot-mil.html?geojson=msa_out/military.geojson' },
   }));
 });
