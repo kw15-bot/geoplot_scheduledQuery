@@ -280,6 +280,34 @@ def weibo_cookie_reminder(news, state, now=None):
     return {"title": body, "body": "", "url": WEIBO_SECRET_URL, "tag": f"geoplot-weibo-{kind}-{key}"}   # 通知は1行だけ(2026-10-23 の決まり)
 
 
+NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+
+
+def send_ntfy(payload, post=None):
+    """2026-12-06: ntfy(iPhone・Android の通知アプリ)にも送る。iPhone のホーム画面アプリ(PWA)の Web Push は、Apple が
+    受け付けても端末で表示されないことが続いたため(HANDOFF_NOTAM.md §30)。チャンネル名(トピック)は GitHub Secret
+    NTFY_TOPIC(知っている人だけが購読できる合言葉。ログには出さない)。未設定なら何もしない。送るのは通知の1行と
+    ビューアへのリンクだけ。HTTP の状態コード(200 が成功)を返す。未設定は None。"""
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        return None
+    msg = {"topic": topic, "title": "警報状況表示", "message": payload.get("title") or payload.get("body") or "新着",
+           "click": payload.get("url") or VIEWER_URL, "priority": 4, "tags": ["rotating_light"]}
+    data = json.dumps(msg, ensure_ascii=False).encode("utf-8")
+    if post:
+        return post(NTFY_SERVER + "/", data, {"Content-Type": "application/json"})
+    req = urllib.request.Request(NTFY_SERVER + "/", data=data, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        print(f"[ntfy] HTTP {e.code} {e.read()[:200]!r}", file=sys.stderr)
+        return e.code
+    except (urllib.error.URLError, OSError) as e:
+        print(f"[ntfy] {e}", file=sys.stderr)
+        return 0
+
+
 def _load_json(path, default):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -346,7 +374,7 @@ def main(argv=None):
 
     if not subs["subs"]:
         print("登録している端末がありません")
-        if a.cmd == "test":
+        if a.cmd == "test" and not os.environ.get("NTFY_TOPIC", "").strip():
             return 1
     vapid = load_vapid() if subs["subs"] else None
     if a.cmd == "test":
@@ -359,12 +387,15 @@ def main(argv=None):
         payload = build_payload(sample) if sample else {"title": "試しの通知", "body": "警報状況表示からの通知のテストです。",
                                                         "url": VIEWER_URL}
         payload["tag"] = f"geoplot-test-{int(time.time())}"   # 2026-12-06: 試しの通知も毎回別の tag(同じだと iPhone が黙って置き換える)
-        keep, ok = send_all(payload, vapid, subs["subs"])
+        keep, ok = send_all(payload, vapid, subs["subs"]) if subs["subs"] else ([], 0)
         print(f"[test] {payload['title']} / {payload['body']!r}")
         subs["subs"] = keep
         _save_json(SUBS_FILE, subs)
         print(f"送りました: {ok}/{len(keep)}")
-        return 0 if ok else 1
+        nt = send_ntfy(payload)
+        if nt is not None:
+            print(f"ntfy: {'送りました' if nt == 200 else f'送れませんでした(HTTP {nt})'}")
+        return 0 if ok or nt == 200 else 1
 
     # send
     load = lambda p: _load_json(p, None) if p and Path(p).exists() else None
@@ -375,19 +406,27 @@ def main(argv=None):
         keep, ok = send_all(reminder, vapid, subs["subs"])
         print(f"[webpush] {reminder['title']} → {ok}/{len(subs['subs'])} 台に送った")
     if reminder:
+        nt = send_ntfy(reminder)
+        if nt is not None:
+            print(f"[ntfy] {reminder['title']} → HTTP {nt}")
+    if reminder:
         _save_json(STATE_FILE, state0)
     events = {"news": news_events(news) if news else None, "notam": notam_events(notam) if notam else None,
               "msa": msa_events(msa) if msa else None}
     state = _load_json(STATE_FILE, {})
     new = pick_new(events, state)
-    if new and subs["subs"]:
+    if new:
         payload = build_payload(new)
-        keep, ok = send_all(payload, vapid, subs["subs"])
-        print(f"[webpush] {payload['title']} → {ok}/{len(subs['subs'])} 台に送った")
-        if len(keep) != len(subs["subs"]):
-            subs["subs"] = keep
-            _save_json(SUBS_FILE, subs)
-    else:
+        if subs["subs"]:
+            keep, ok = send_all(payload, vapid, subs["subs"])
+            print(f"[webpush] {payload['title']} → {ok}/{len(subs['subs'])} 台に送った")
+            if len(keep) != len(subs["subs"]):
+                subs["subs"] = keep
+                _save_json(SUBS_FILE, subs)
+        nt = send_ntfy(payload)
+        if nt is not None:
+            print(f"[ntfy] {payload['title']} → HTTP {nt}")
+    if not new:
         print(f"[webpush] 新着 {len(new)} 件(登録 {len(subs['subs'])} 台)")
     _save_json(STATE_FILE, state)          # 時刻などは書かない(新着が無ければ中身が変わらず、コミットも出ない)
     return 0
