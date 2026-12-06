@@ -90,6 +90,25 @@ class AiFix(unittest.TestCase):
         g, _ = self.build(ans, r)
         self.assertEqual(g["type"], "MultiPolygon")
 
+    def test_rejects_invented_radius_or_width(self):
+        # G4981/26 の実例: 座標だけの区域に、AI が本文に無い 15KM の円と 10KM の帯を作った
+        e = ("ADD TEMPO MOVING OBSTACLE WI FLW AREA: AREA 1: N223938.2E1134835.5-N223939.2E1134837.5-"
+             "N223938.1E1134838.2-N223938.2E1134835.5")
+        r = rec(e=e, coords="2239N11349E", radius="005")
+        circ = json.dumps({"shapes": [{"kind": "circle", "center": "N223938.2E1134835.5", "radius": 15, "unit": "KM"}]})
+        with self.assertRaisesRegex(A.Rejected, "本文に無い円の半径"):
+            self.build(circ, r)
+        band = json.dumps({"shapes": [{"kind": "band", "points": ["N223938.2E1134835.5", "N223939.2E1134837.5",
+                                                                  "N223938.1E1134838.2"], "each_side": 10, "unit": "KM"}]})
+        with self.assertRaisesRegex(A.Rejected, "本文に無い帯の幅"):
+            self.build(band, r)
+        # 単位を勝手に換えた半径も使わない(本文 2500M、答え 2.5KM)
+        e2 = "UNMANNED ACFT: 2500M RADIUS CENTRED ON 230635N 1201626E."
+        r2 = rec(e=e2, coords="2306N12016E", radius="005")
+        k = json.dumps({"shapes": [{"kind": "circle", "center": "230635N1201626E", "radius": 2.5, "unit": "KM"}]})
+        with self.assertRaisesRegex(A.Rejected, "本文に無い円の半径"):
+            self.build(k, r2)
+
     def test_run_writes_and_remembers(self):
         active = {"1": rec()}
         fake = Fake(GOOD)

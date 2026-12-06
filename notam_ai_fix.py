@@ -64,6 +64,8 @@ Rules:
 - A circle is {"kind":"circle","center":"<point>","radius":<number>,"unit":"KM"|"NM"|"M"}.
 - A strip "N KM EACH SIDE OF" / "EITHER SIDE OF" a line is {"kind":"band","points":[...],"each_side":<number>,"unit":"KM"|"NM"}.
 - Ignore route closures, temporary waypoint definitions, frequencies, altitudes and times.
+- Coordinates listed after "AREA AS FLW", "WI FLW AREA", "AREA 1:" etc. form a polygon even without "BACK TO START"; several numbered areas are several polygons.
+- Use circle or band ONLY when the text says RADIUS / CIRCLE or EACH SIDE / WIDTH, with the number written in the text.
 - If the text defines no shape, answer {"shapes":[]}."""
 
 EXAMPLES = [
@@ -158,6 +160,27 @@ def _to_nm(v, unit):
     return C._to_nm(float(v), (unit or "NM").upper())
 
 
+_UNIT_WORDS = {"KM": r"KM|KMS|KILOMET(?:ER|RE)S?", "NM": r"NM|NMI|NAUTICAL MILES?",
+               "M": r"M|METERS?|METRES?"}
+_CIRCLE_WORDS = re.compile(r"RADIUS|CIRCLE|CENTRED|CENTERED|CENTER|CENTRE")
+_BAND_WORDS = re.compile(r"EACH SIDE|EITHER SIDE|BOTH SIDES|WIDTH|WIDE")
+
+
+def _value_in_text(value, unit, text):
+    """半径・幅の数字が、その単位つきで本文に書いてあるか(AI が作った数字を使わないため)。"""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return False
+    words = _UNIT_WORDS.get(str(unit or "").upper())
+    if not words or v <= 0:
+        return False
+    for m in re.finditer(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(" + words + r")(?![A-Z])", text):
+        if abs(float(m.group(1)) - v) < 1e-6:
+            return True
+    return False
+
+
 def build_from_answer(answer, e_text, rec, idx):
     """AI の答え(JSON 文字列) → (geometry, 使った頂点の並び)。確かめに通らなければ Rejected。"""
     try:
@@ -167,6 +190,7 @@ def build_from_answer(answer, e_text, rec, idx):
     if not shapes:
         raise Rejected("形が無い")
     coords, words = _text_coords(e_text), _words(e_text)
+    plain = prep_text(e_text)
     used, rings, desc = set(), [], []
     for s in shapes:
         kind = s.get("kind")
@@ -175,6 +199,8 @@ def build_from_answer(answer, e_text, rec, idx):
             r = _to_nm(s.get("radius") or 0, s.get("unit"))
             if not 0 < r <= C.TEXT_CIRCLE_MAX_NM:
                 raise Rejected(f"円の半径がおかしい {s.get('radius')}{s.get('unit')}")
+            if not _CIRCLE_WORDS.search(plain) or not _value_in_text(s.get("radius"), s.get("unit"), plain):
+                raise Rejected(f"本文に無い円の半径 {s.get('radius')}{s.get('unit')}")
             used.add((round(pt[0], 5), round(pt[1], 5)))
             rings.append(C.circle_ring(pt[1], pt[0], r))
             desc.append({"kind": "circle", "center": s.get("center"), "radius": s.get("radius"), "unit": s.get("unit")})
@@ -189,6 +215,8 @@ def build_from_answer(answer, e_text, rec, idx):
             w = _to_nm(s.get("each_side") or 0, s.get("unit"))
             if len(pts) < 2 or not 0 < w <= MAX_BAND_NM:
                 raise Rejected("帯の点か幅がおかしい")
+            if not _BAND_WORDS.search(plain) or not _value_in_text(s.get("each_side"), s.get("unit"), plain):
+                raise Rejected(f"本文に無い帯の幅 {s.get('each_side')}{s.get('unit')}")
             rings.append(C._corridor_ring(pts, w))
         elif kind == "polygon":
             if len(pts) > 1 and pts[-1] == pts[0]:
