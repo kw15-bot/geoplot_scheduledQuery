@@ -70,6 +70,17 @@ class WebPushTest(unittest.TestCase):
         mix = W.build_payload([("news:a", "x"), ("msa:https://m/1", "y"), ("notam:ZBBBYNYX|A1/26|x", "z")])
         self.assertEqual(mix["title"], "新しいNOTAM / 航行警報 / 報道")
 
+    def test_payload_tag_differs_each_time(self):
+        """2026-12-06: iPhone は同じ tag の通知を黙って置き換えるので、通知ごとに tag を変える。"""
+        from unittest import mock
+        new = [("notam:ZBBB|A1/26|x", "A1/26")]
+        with mock.patch.object(W.time, "time", return_value=1000.0):
+            t1 = W.build_payload(new)["tag"]
+        with mock.patch.object(W.time, "time", return_value=1600.0):
+            t2 = W.build_payload(new)["tag"]
+        self.assertTrue(t1.startswith("geoplot-new-"))
+        self.assertNotEqual(t1, t2)
+
     def test_weibo_cookie_reminder(self):
         """2026-11-25: 微博の cookie は更新から6日目と切れたときに、同じ cookie について1回ずつ知らせる。"""
         import datetime as dt
