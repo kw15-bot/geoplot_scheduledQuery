@@ -541,11 +541,80 @@ def parse_text_polygons(e_text):
     return rings
 
 
+# 2026-12-06追加: 座標と地点名が混ざった区域(A6237/26「BOUNDED BY: LIANSHENGWEI 'ZUH' VOR/DME-N220216E1130000-GURIN-
+# N213000E1130000-N213000E1130830-SIERA ,BACK TO START」)。地点名(航法施設の略号・5文字のウェイポイント)は AIP 索引で座標にする
+_NAVAID_QUOTED_FIRST = re.compile(r"\b[A-Z]+\s+'([A-Z0-9]{2,3})'\s+(?:VOR/DME|VORDME|VOR|NDB|DME)\b")
+_NAVAID_NO_QUOTE = re.compile(r"\b[A-Z]{3,}\s+(?:VOR/DME|VORDME|VOR|NDB|DME)\s+([A-Z]{2,3})\b")     # JIAYUGUAN VOR JSG(A5847/26)
+_MIX_EACH_SIDE = re.compile(r"\s*,?\s*(?:WITH\s+)?(?:ON\s+)?EACH\s+SIDE\s+OF\s+(?:THE\s+LINE\s+)?(\d+(?:\.\d+)?)\s*(NM|KM)")
+# 地点名は航法施設の略号(2〜3文字)か5文字のウェイポイントだけ(航空路名 B215・W66 などを地点と取り違えない)。
+# 区域の書き出し(BOUNDED BY・WI・WITHIN・AREA の直後)か、BACK TO START で閉じる並びだけを区域とみなす
+_MIX_TOKEN = r"(?:" + _COORD_ANON + r"|[A-Z]{2,3}\b|[A-Z]{5}\b)"
+_MIX_CHAIN = re.compile(r"(?P<lead>(?:BOUNDED BY|\bWI|WITHIN|AREA)\s*:?\s*)?(?P<chain>" + _MIX_TOKEN + r"(?:\s*-\s*" + _MIX_TOKEN + r"){2,})(?P<back>\s*,?\s*BACK TO (?:THE )?START)?")
+
+
+def _coord_pt(m):
+    """_TEXT_COORD の一致 → [lon, lat](読めなければ None)。"""
+    if m["ns1"] is not None:
+        ns, lat_digits, ew, lon_digits = m["ns1"], re.sub(r"[ \t]", "", m["lat1"]), m["ew1"], m["lon1"]
+    else:
+        ns, lat_digits, ew, lon_digits = m["ns2"], m["lat2"], m["ew2"], m["lon2"]
+    lat, lon = _dms(lat_digits, 2), _dms(lon_digits, 3)
+    if lat is None or lon is None or lat > 90 or lon > 180:
+        return None
+    return [round(lon if ew == "E" else -lon, 6), round(lat if ns == "N" else -lat, 6)]
+
+
+def named_vertex_rings(e_text, index=None):
+    """座標と地点名を「-」でつないだ区域のリング。地点名が1つでも索引に無ければ、その区域は作らない。
+    座標だけ・地点名だけの並びは対象外(座標だけは parse_text_polygons、地点名だけは航空路などの別の意味のことが多い)。"""
+    idx = index or notam_route_segments.load_index()
+    if not idx:
+        return []
+    t = re.sub(r"\s+", " ", clean_e_text(e_text).upper())
+    t = notam_route_segments._NAVAID.sub(r"\1 ", t)
+    t = _NAVAID_QUOTED_FIRST.sub(r"\1 ", t)
+    t = _NAVAID_NO_QUOTE.sub(r"\1 ", t)
+    rings = []
+    for m in _MIX_CHAIN.finditer(t):
+        side = None if m["back"] else _MIX_EACH_SIDE.match(t, m.end())     # 「…WITH EACH SIDE OF 30KM」は線の両側の帯(A3117/26)
+        if not (m["lead"] or m["back"] or side):
+            continue
+        pts, names, coords = [], 0, 0
+        for tok in re.split(r"\s*-\s*", m["chain"].strip()):
+            cm = _TEXT_COORD.fullmatch(tok)
+            if cm:
+                pt = _coord_pt(cm)
+                coords += 1
+            else:
+                uids = idx.by_name.get(tok) or []
+                navs = [u for u in uids if idx.kinds.get(u, "WPT") != "WPT"]
+                uid = (navs or uids or [None])[0]
+                pt = None if uid is None else [round(idx.ll(uid)[1], 6), round(idx.ll(uid)[0], 6)]
+                names += 1
+            if pt is None:
+                pts = []
+                break
+            pts.append(pt)
+        if side and names and coords and len(pts) >= 2:
+            rings.append(_corridor_ring(pts, _to_nm(float(side.group(1)), side.group(2))))
+            continue
+        if pts and pts[-1] == pts[0]:
+            pts = pts[:-1]
+        if names and coords and len(pts) >= 3:
+            rings.append(_untangle_quad(pts + [pts[0]]))
+    return rings
+
+
 def text_rings(e_text):
     """E項から読める面(リング)。座標で書かれた多角形・円・帯(parse_text_polygons)が無ければ、
     地点名を中心にした円(例: "CIRCLE CENTERED AT SHIQUANHE VOR 'SQH' WITH RADIUS OF 30KM"。
     中心はAIP索引から引く。notam_route_segments.named_center_circles)を見る。2026-09-29追加。"""
     rings = parse_text_polygons(e_text)
+    mixed = named_vertex_rings(e_text)
+    if mixed:
+        # 地点名まじりの区域の座標だけで別に読めてしまった切れ端は捨てる
+        used = {tuple(p) for r in mixed for p in r}
+        rings = mixed + [r for r in rings if not all(tuple(p) in used for p in r[:-1])]
     if rings:
         return rings
     return [circle_ring(lat, lon, r) for lat, lon, r in notam_route_segments.named_center_circles(e_text)
