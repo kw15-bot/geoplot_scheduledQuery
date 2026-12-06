@@ -168,7 +168,7 @@ def notam_events(geo):
     for f in (geo or {}).get("features", []):
         p, t = f.get("properties") or {}, (f.get("geometry") or {}).get("type")
         src = p.get("geometry_source")
-        real = (src == "text-polygon" and t in ("Polygon", "MultiPolygon")) or \
+        real = (src in ("text-polygon", "ai-polygon") and t in ("Polygon", "MultiPolygon")) or \
                (src in ("route-segment", "aip-chart-line") and t in ("LineString", "MultiLineString"))
         if not real or p.get("classification") == "DOM" or (p.get("status") or "active") not in ("active", "upcoming"):
             continue

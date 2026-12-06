@@ -34,7 +34,7 @@ import notam_cn_collect as C
 from geo_checks import ring_area_km2, ring_self_intersects
 
 JST = dt.timezone(dt.timedelta(hours=9))
-DRAWN = ("api", "text-polygon", "route-segment", "aip-chart-line")
+DRAWN = ("api", "text-polygon", "route-segment", "aip-chart-line", "ai-polygon")   # ai-polygon: notam_ai_fix.py(2026-12-06)
 AREA_MAX_KM2 = 3_000_000
 QLINE_OFFSET_MAX_NM = 150
 NON_AREA_SUBJECTS = ("OB", "KK")       # 障害物(点)・チェックリスト

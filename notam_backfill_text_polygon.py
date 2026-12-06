@@ -89,6 +89,9 @@ def reconcile_state_active_record(rec, e_text_source):
     rings = C.text_rings(e_text)
     if rec.get("geometry_source") == "api" and not (rings and _api_is_qline_circle(rec.get("geometry"), rec.get("radius_nm"))):
         return False
+    # 2026-12-06: AI が補った面(notam_ai_fix.py)は、いつもの読み取りで面が作れるようになるまでそのまま残す
+    if rec.get("geometry_source") == "ai-polygon" and not rings:
+        return False
 
     if rings:
         geom = _make_polygon_geom(rings)
@@ -156,6 +159,8 @@ def reconcile_archive_feature(feat):
     e_text = C.e_section(raw_text, raw_text)
     rings = C.text_rings(e_text)
     if p.get("geometry_source") == "api" and not (rings and _api_is_qline_circle(feat.get("geometry"), p.get("radius_nm"))):
+        return False
+    if p.get("geometry_source") == "ai-polygon" and not rings:
         return False
 
     if rings:
