@@ -131,12 +131,13 @@ def _value_in_text(value, unit, text):
         v = float(value)
     except (TypeError, ValueError):
         return False
-    words = _UNIT_WORDS.get(str(unit or "").upper())
-    if not words or v <= 0:
+    u = str(unit or "").upper()
+    if u not in UNIT_KM or v <= 0:
         return False
-    for m in re.finditer(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:" + words + r")", text):
-        if abs(float(m.group(1)) - v) < 1e-6:
-            return True
+    for uu, words in _UNIT_WORDS.items():       # 同じ長さなら単位を換えた答えも認める(本文 500米、答え 0.5KM)
+        for m in re.finditer(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:" + words + r")", text):
+            if abs(float(m.group(1)) * UNIT_KM[uu] - v * UNIT_KM[u]) <= 1e-9 * max(1.0, v * UNIT_KM[u]) + 1e-9:
+                return True
     return False
 
 

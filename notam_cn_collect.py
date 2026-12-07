@@ -375,7 +375,7 @@ def clean_e_text(e_text):
     """座標を読む前の下ごしらえ(数字の途中の改行・分割の継ぎ目をつなぐ)。描画チェック(notam_check.py)も使う。"""
     t = _PART_BREAK.sub(" ", e_text or "")
     t = _PAREN_BREAK.sub("", t)
-    t = re.sub(r"(?<=\d)[ \t]+(?=\.\d)", "", t)     # 秒の小数の前の空白(N405104 .3E1114731.6、E4625/26)
+    t = re.sub(r"(?<=\d)\s+(?=\.\d)", "", t)     # 秒の小数の前の空白・改行(N405104\r\n.3E1114731.6、E4625/26。2026-12-07 改行も)
     return _SPLIT_DIGITS.sub("", t)
 
 
