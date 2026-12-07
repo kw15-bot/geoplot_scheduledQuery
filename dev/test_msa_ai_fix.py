@@ -79,6 +79,30 @@ class MsaAiFix(unittest.TestCase):
         self.assertEqual(res[0][1], "same")
         self.assertEqual(json.dumps(it["groups"]), before)
 
+    def test_rejects_dropped_area(self):
+        # 辽航警380/26 の試験: 複数区域のうち一部だけを正しく答えた → 今の図形より座標が少ないので使わない
+        t = ("黄海南部，8月6日0800时至2000时，在34-55.89N 119-26.78E、34-55.89N 119-28.10E、34-54.81N 119-28.10E和"
+             "34-54.81N 119-26.78E四点连线范围内以及34-55.05N 119-27.59E、34-55.05N 119-28.91E、34-53.96N 119-28.91E和"
+             "34-53.96N 119-27.59E四点连线范围内进行军事活动，禁止驶入。")
+        it = item(t, own="云航警125/26")
+        one = {"shapes": [{"kind": "polygon", "points": ["34-55.89N 119-26.78E", "34-55.89N 119-28.10E",
+                                                          "34-54.81N 119-28.10E", "34-54.81N 119-26.78E"]}]}
+        res = A.run({"k": it}, M.build_geojson({"k": it}), Fake(json.dumps(one)), ids={"云航警125/26"})
+        self.assertEqual(res[0][1], "rejected")
+        self.assertIn("読み落とし", res[0][2])
+        self.assertEqual(len(it["groups"]), 2)
+
+    def test_retry_once_on_empty_answer(self):
+        calls = []
+
+        def reader(text):
+            calls.append(text)
+            return json.dumps({"shapes": []}) if len(calls) == 1 else json.dumps(C423)
+        it = item(T423, groups=[[{"lat": 38.869, "lon": 121.029, "raw": "c", "fmt": "DDM_HYPHEN", "start": 0, "end": 1}]])
+        res = A.run({"k": it}, M.build_geojson({"k": it}), reader, ids={"辽航警423/26"})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(res[0][1], "accepted")
+
     def test_collector_keeps_ai_until_parser_is_fixed(self):
         it = item(T423)
         it["ai"] = {"status": "accepted"}
