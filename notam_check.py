@@ -152,7 +152,21 @@ def run(geojson):
     return rows
 
 
-def render(rows, now):
+def render_ai(entries):
+    """AI による補い(notam_ai_fix.py / msa_ai_fix.py)の状態。entries = [(番号, ai dict)]。"""
+    ok = [(n, a) for n, a in entries if a.get("status") == "accepted"]
+    ng = [(n, a) for n, a in entries if a.get("status") == "rejected"]
+    if not ok and not ng:
+        return []
+    out = ["## AI による補い(有効中のもの)", ""]
+    for n, a in ok:
+        out.append(f"- {n}: AI の図形を使用中({(a.get('at') or '')[:10]}、{a.get('model', '')})")
+    for n, a in ng:
+        out.append(f"- {n}: AI でも直せず — {a.get('reason', '')}({(a.get('at') or '')[:10]})")
+    return out + [""]
+
+
+def render(rows, now, ai=None):
     day = now.astimezone(JST).strftime("%Y-%m-%d")
     bad = [r for r in rows if r[1]]
     known = [r for r in rows if r[2] and not r[1]]
@@ -173,6 +187,8 @@ def render(rows, now):
         out.append("## 既知の対応外(参考)")
         for p, _, k in known:
             out.append(f"- {p.get('number')} {p.get('fir')}: {k}")
+        out.append("")
+    out += render_ai(ai or [])
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -185,7 +201,14 @@ def main(argv=None):
     geojson = json.loads((out / "notam_cn.geojson").read_text(encoding="utf-8"))
     now = dt.datetime.now(dt.timezone.utc)
     rows = run(geojson)
-    md = render(rows, now)
+    shown = {p.get("number") for p, _, _ in rows}
+    try:
+        active = json.loads((out / "state_active.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        active = {}
+    ai = sorted((r.get("number"), r["ai"]) for r in active.values()
+                if r.get("ai") and r.get("number") in shown and r.get("type") != "C")
+    md = render(rows, now, ai)
     if a.stdout:
         sys.stdout.write(md)
         return

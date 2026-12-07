@@ -67,6 +67,8 @@ jobs:
     concurrency:
       group: notam-collect
       cancel-in-progress: false
+    outputs:
+      summary: ${{ steps.ai.outputs.summary }}
     env:
       IN_NUMBERS: ${{ inputs.numbers }}
       IN_ARCHIVE: ${{ inputs.archive && '--archive' || '' }}
@@ -122,6 +124,7 @@ jobs:
         run: bash .github/scripts/ai_model.sh
 
       - name: Read with AI
+        id: ai
         if: steps.list.outputs.n != '0'
         run: python notam_ai_fix.py --out-dir notam_out --model "$AI_MODEL" --limit "$IN_LIMIT" --numbers "$IN_NUMBERS" $IN_RETRY $IN_DRY $IN_ARCHIVE
 
@@ -153,6 +156,8 @@ jobs:
     concurrency:
       group: msa-scrape
       cancel-in-progress: false
+    outputs:
+      summary: ${{ steps.ai.outputs.summary }}
     env:
       IN_IDS: ${{ inputs.ids }}
     steps:
@@ -192,6 +197,7 @@ jobs:
         run: bash .github/scripts/ai_model.sh
 
       - name: Read with AI
+        id: ai
         if: steps.list.outputs.n != '0'
         run: python msa_ai_fix.py --out-dir msa_out --model "$AI_MODEL" --limit "$IN_LIMIT" --ids "$IN_IDS" $IN_RETRY $IN_DRY
 
@@ -214,3 +220,22 @@ jobs:
           else
             echo "nothing pushed"
           fi
+
+  # 2026-12-07: 直した・直せなかったを ntfy に1通で知らせる(日次レポートは暗号化されていて Claude を介さないと読めないため)。
+  # 試すだけ(dry_run・archive)のときは送らない。どちらのジョブも何も試していなければ送らない(ai_notify.py)。
+  notify:
+    needs: [notam, navwarn]
+    if: ${{ always() && !inputs.dry_run && !inputs.archive }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Send ntfy
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || secrets.NTFY_TOPICS }}
+          AI_NOTAM: ${{ needs.notam.outputs.summary }}
+          AI_NAVWAR: ${{ needs.navwarn.outputs.summary }}
+        run: python ai_notify.py

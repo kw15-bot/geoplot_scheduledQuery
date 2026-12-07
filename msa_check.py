@@ -162,6 +162,20 @@ def run(state, geojson, now, all_items=False):
     return rows
 
 
+def render_ai(entries):
+    """AI による補い(notam_ai_fix.py / msa_ai_fix.py)の状態。entries = [(番号, ai dict)]。"""
+    ok = [(n, a) for n, a in entries if a.get("status") == "accepted"]
+    ng = [(n, a) for n, a in entries if a.get("status") == "rejected"]
+    if not ok and not ng:
+        return []
+    out = ["## AI による補い(有効中のもの)", ""]
+    for n, a in ok:
+        out.append(f"- {n}: AI の図形を使用中({(a.get('at') or '')[:10]}、{a.get('model', '')})")
+    for n, a in ng:
+        out.append(f"- {n}: AI でも直せず — {a.get('reason', '')}({(a.get('at') or '')[:10]})")
+    return out + [""]
+
+
 def render(rows, now):
     day = now.astimezone(JST).strftime("%Y-%m-%d")
     bad = [r for r in rows if r[2]]
@@ -177,6 +191,7 @@ def render(rows, now):
             out.append(f"- **{s}**")
         out.append(f"- 本文: {item.get('raw_text', '')}")
         out.append("")
+    out += render_ai(sorted((it.get("own_id") or it.get("title") or "", it["ai"]) for it, _, _ in rows if it.get("ai")))
     return "\n".join(out).rstrip() + "\n"
 
 
