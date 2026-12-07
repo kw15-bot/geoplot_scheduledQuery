@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>レポート</title>
+<!--
+  2026-12-07: 日次レポート・描画チェック(notam_out/reports、msa_out/reports、news_out/reports の *.md.enc)を読むページ。
+  ビューア(geoplot-mil.html)と同じパスワード(= Secret VIEWER_KEY)で、ブラウザの中で復号して平文で表示する。
+  パスワードは「そのパスワードで実際にレポートが復号できるか」で確かめる(照合用のハッシュは持たない。
+  パスワードを変えたときに Viewer key sync で書き換えるものが無い)。パスワードはページを閉じれば消える(保存しない)。
+  日付の一覧は Pages の公開時に作る reports_index.json(pages-deploy.yml)。暗号化の形は data_crypt.py(v1・v2)。
+-->
+<style>
+:root{
+  --bg:#f4f3f0; --panel:#faf9f7; --panel-raised:#ffffff; --border:#ddd9d2; --border-bright:#c7c2b5;
+  --text:#2b2a27; --text-dim:#5c594e; --text-faint:#948f80; --accent:#1f7a8c; --amber:#a8681c; --red:#c94444;
+  --code-bg:#f1efe9;
+  --serif:'游明朝体','Yu Mincho','YuMincho','游明朝','Hiragino Mincho ProN','Noto Serif JP',serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#14181d; --panel:#1b2026; --panel-raised:#212830; --border:#2d353e; --border-bright:#3d4752;
+    --text:#e3e1db; --text-dim:#b3b0a6; --text-faint:#7f7c73; --accent:#5fb7c7; --amber:#d9a35c; --red:#e07a7a;
+    --code-bg:#252c34;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#14181d; --panel:#1b2026; --panel-raised:#212830; --border:#2d353e; --border-bright:#3d4752;
+  --text:#e3e1db; --text-dim:#b3b0a6; --text-faint:#7f7c73; --accent:#5fb7c7; --amber:#d9a35c; --red:#e07a7a;
+  --code-bg:#252c34;
+}
+*{box-sizing:border-box;}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--serif);font-size:15px;line-height:1.7;}
+.wrap{max-width:860px;margin:0 auto;padding:16px;}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+h1.page{font-size:18px;margin:0;letter-spacing:.04em;}
+.sub{color:var(--text-faint);font-size:12px;}
+.gate{max-width:360px;margin:18vh auto 0;padding:22px;background:var(--panel-raised);border:1px solid var(--border);border-radius:10px;}
+.gate label{display:block;font-size:14px;margin-bottom:8px;color:var(--text-dim);}
+.gate input{width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--border-bright);border-radius:6px;background:var(--panel);color:var(--text);}
+.gate button,.bar button{font:inherit;cursor:pointer;}
+.gate button{margin-top:12px;width:100%;padding:9px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;font-size:15px;}
+.gate .msg{min-height:1.4em;margin-top:10px;font-size:13px;color:var(--text-faint);}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;}
+.tabs button{padding:5px 11px;border-radius:999px;border:1px solid var(--border-bright);background:var(--panel);color:var(--text-dim);font-size:13px;}
+.tabs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff;}
+.bar select{font:inherit;font-size:14px;padding:5px 8px;border:1px solid var(--border-bright);border-radius:6px;background:var(--panel);color:var(--text);max-width:100%;}
+.doc{background:var(--panel-raised);border:1px solid var(--border);border-radius:10px;padding:18px 20px;overflow-wrap:anywhere;}
+.doc h1{font-size:19px;margin:0 0 10px;}
+.doc h2{font-size:16px;margin:22px 0 6px;padding-top:12px;border-top:1px solid var(--border);}
+.doc h3{font-size:15px;margin:16px 0 4px;}
+.doc p{margin:6px 0;}
+.doc ul{margin:4px 0 8px;padding-left:1.3em;}
+.doc li{margin:2px 0;}
+.doc strong{color:var(--amber);}
+.doc code{background:var(--code-bg);padding:0 4px;border-radius:3px;font-size:.92em;}
+.doc table{border-collapse:collapse;margin:8px 0;font-size:13.5px;display:block;overflow-x:auto;}
+.doc th,.doc td{border:1px solid var(--border);padding:3px 8px;text-align:left;vertical-align:top;}
+.doc th,.doc td:not(:last-child){white-space:nowrap;}
+.doc a{color:var(--accent);}
+.state{color:var(--text-faint);padding:24px 4px;}
+.err{color:var(--red);}
+@media (max-width:520px){ .doc{padding:14px 14px;} body{font-size:14.5px;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <form class="gate" id="gate" autocomplete="off">
+    <label for="pw">パスワードを入力してください</label>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <button type="submit" id="go">開く</button>
+    <div class="msg" id="gateMsg"></div>
+  </form>
+
+  <main id="app" hidden>
+    <header>
+      <h1 class="page">レポート</h1>
+      <span class="sub" id="note"></span>
+    </header>
+    <div class="bar">
+      <div class="tabs" id="tabs" role="group" aria-label="レポートの種類"></div>
+      <select id="date" aria-label="日付"></select>
+    </div>
+    <article class="doc" id="doc"><div class="state">読み込み中…</div></article>
+  </main>
+</div>
+<script>
+'use strict';
+// 種類ごとのファイル(Pages 上の相対パス)。prefix_YYYY-MM-DD.md.enc
+const KINDS = [
+  { id:'report', label:'日次レポート', dir:'notam_out/reports', prefix:'notam_report_' },
+  { id:'notam', label:'NOTAM 描画チェック', dir:'notam_out/reports', prefix:'notam_check_' },
+  { id:'navwarn', label:'航行警報 描画チェック', dir:'msa_out/reports', prefix:'msa_check_' },
+  { id:'news', label:'報道 チェック', dir:'news_out/reports', prefix:'news_check_' },
+];
+let key = null, index = null, kind = KINDS[0];
+const $ = s => document.querySelector(s);
+const b64bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const aesCache = new Map();
+
+function aesKey(box){
+  const ck = `${box.salt}|${box.iter}`;
+  if (!aesCache.has(ck)){
+    aesCache.set(ck, crypto.subtle.importKey('raw', new TextEncoder().encode(key), 'PBKDF2', false, ['deriveKey'])
+      .then(base => crypto.subtle.deriveKey({ name:'PBKDF2', hash:'SHA-256', salt:b64bytes(box.salt), iterations:box.iter },
+        base, { name:'AES-GCM', length:256 }, false, ['decrypt'])));
+  }
+  return aesCache.get(ck);
+}
+const gunzip = buf => new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+// data_crypt.py の箱(v1: iv+ct、v2: 塊ごと)を復号して文字列に
+async function decryptBox(box){
+  const aes = await aesKey(box);
+  if (box.v === 2 && Array.isArray(box.chunks)){
+    const parts = await Promise.all(box.chunks.map(async c => {
+      const raw = b64bytes(c);
+      return gunzip(await crypto.subtle.decrypt({ name:'AES-GCM', iv:raw.slice(0, 12) }, aes, raw.slice(12)));
+    }));
+    return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
+  }
+  const gz = await crypto.subtle.decrypt({ name:'AES-GCM', iv:b64bytes(box.iv) }, aes, b64bytes(box.ct));
+  return new TextDecoder().decode(await gunzip(gz));
+}
+async function fetchBox(path){
+  const res = await fetch(path, { cache:'no-store' });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status:res.status });
+  return res.json();
+}
+
+// ---- 小さな Markdown 表示(見出し・箇条書き・太字・コード・表・リンク)。先に HTML を無害化する
+const esc = s => s.replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+function inline(s){
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(https?:\/\/[^\s<)）]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+}
+function renderMd(md){
+  const lines = md.replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let list = false, table = null;
+  const closeList = () => { if (list){ out.push('</ul>'); list = false; } };
+  const closeTable = () => {
+    if (!table) return;
+    const rows = table.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r));
+    const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+    out.push('<table>' + rows.map((r, i) => '<tr>' + cells(r).map(c => i ? `<td>${c}</td>` : `<th>${c}</th>`).join('') + '</tr>').join('') + '</table>');
+    table = null;
+  };
+  for (const line of lines){
+    if (/^\s*\|.*\|\s*$/.test(line)){ closeList(); (table = table || []).push(line); continue; }
+    closeTable();
+    let m;
+    if ((m = line.match(/^(#{1,3})\s+(.*)$/))){ closeList(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); continue; }
+    if ((m = line.match(/^\s*[-*]\s+(.*)$/))){ if (!list){ out.push('<ul>'); list = true; } out.push(`<li>${inline(m[1])}</li>`); continue; }
+    closeList();
+    if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  closeList(); closeTable();
+  return out.join('\n');
+}
+
+// ---- 画面
+function datesFor(k){
+  const names = (index && index[k.dir]) || [];
+  const re = new RegExp('^' + k.prefix + '(\\d{4}-\\d{2}-\\d{2})\\.md\\.enc$');
+  return names.map(n => (n.match(re) || [])[1]).filter(Boolean).sort().reverse();
+}
+function drawTabs(){
+  $('#tabs').innerHTML = KINDS.map(k => `<button type="button" data-k="${k.id}" aria-pressed="${k === kind}">${k.label}</button>`).join('');
+}
+function drawDates(){
+  const ds = datesFor(kind);
+  $('#date').innerHTML = ds.length ? ds.map(d => `<option value="${d}">${d}</option>`).join('') : '<option value="">(なし)</option>';
+}
+async function show(){
+  const d = $('#date').value;
+  const doc = $('#doc');
+  if (!d){ doc.innerHTML = '<div class="state">このレポートはまだありません。</div>'; return; }
+  doc.innerHTML = '<div class="state">読み込み中…</div>';
+  try{
+    const text = await decryptBox(await fetchBox(`${kind.dir}/${kind.prefix}${d}.md.enc`));
+    doc.innerHTML = renderMd(text);
+  }catch(e){
+    doc.innerHTML = `<div class="state err">読み込めませんでした（${esc(String(e.message || e))}）</div>`;
+  }
+  try { history.replaceState(null, '', `#${kind.id}/${d}`); } catch(e){}
+}
+function pick(k, date){
+  kind = k;
+  drawTabs(); drawDates();
+  if (date && [...$('#date').options].some(o => o.value === date)) $('#date').value = date;
+  show();
+}
+$('#tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-k]');
+  if (b) pick(KINDS.find(k => k.id === b.dataset.k));
+});
+$('#date').addEventListener('change', show);
+
+async function loadIndex(){
+  const res = await fetch('reports_index.json', { cache:'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+// ---- パスワード: そのパスワードで最新の日次レポートが復号できれば正しい(違えば同じ文で聞き直す。ビューアと同じ)
+$('#gate').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('#gateMsg'), btn = $('#go');
+  if (!(window.crypto && crypto.subtle && window.DecompressionStream)){
+    msg.textContent = 'このブラウザでは開けません（https で、新しいブラウザで開いてください）';
+    return;
+  }
+  btn.disabled = true; msg.textContent = '確認しています…';
+  try{
+    index = index || await loadIndex();
+    const probe = (KINDS.map(k => [k, datesFor(k)[0]]).find(([, d]) => d)) || null;
+    if (!probe) throw new Error('レポートが見つかりません');
+    key = $('#pw').value;
+    aesCache.clear();
+    const box = await fetchBox(`${probe[0].dir}/${probe[0].prefix}${probe[1]}.md.enc`);
+    try { await decryptBox(box); }
+    catch(err){ key = null; aesCache.clear(); $('#pw').value = ''; msg.textContent = 'パスワードを入力してください'; return; }
+    $('#gate').hidden = true; $('#app').hidden = false; $('#pw').value = '';
+    $('#note').textContent = `公開: ${index.generated || ''}`;
+    const [hk, hd] = decodeURIComponent(location.hash.slice(1)).split('/');
+    pick(KINDS.find(k => k.id === hk) || KINDS[0], hd);
+  }catch(err){
+    msg.textContent = `読み込めませんでした（${err.message || err}）`;
+  }finally{
+    btn.disabled = false;
+  }
+});
+$('#pw').focus();
+</script>
+</body>
+</html>
