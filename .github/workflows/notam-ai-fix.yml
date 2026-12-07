@@ -1,21 +1,35 @@
-name: NOTAM AI fix (local model)
+name: AI fix (NOTAM + NAVWAR, local model)
 
-# 2026-12-06: 描けていない NOTAM の図形を、ランナーの中で動く小さなAI(Qwen2.5-3B-Instruct, GGUF)に
-# 読ませて直す(notam_ai_fix.py、HANDOFF_NOTAM.md)。費用ゼロ: 公開リポジトリの GitHub Actions と
-# Hugging Face の公開モデルだけを使い、外部の有料APIは呼ばない。
-# AI は「頂点の並び(本文の座標・地点名)」を答えるだけで、座標が本文にあるか・地点名が索引にあるか・
-# 辺が交差しないか・Q項の中心から遠すぎないか等は決まった手順で確かめ、通らなければ採用しない。
+# 2026-12-06: 描けていない NOTAM の図形を、ランナーの中で動く小さなAI(Qwen2.5-Instruct, GGUF)に
+# 読ませて直す(notam_ai_fix.py、HANDOFF_NOTAM.md)。2026-12-07: 航行警報(NAVWAR)も同じ仕組みで直す(msa_ai_fix.py)。
+# 費用ゼロ: 公開リポジトリの GitHub Actions と Hugging Face の公開モデルだけを使い、外部の有料APIは呼ばない。
+# AI は「形と、本文に書いてある座標・地点名・半径・方位」を答えるだけで、採用するかは決まった手順で確かめる
+# (座標が本文にあるか・数字が単位つきで本文にあるか・辺の交差・面積・範囲など)。通らなければ採用しない。
 on:
   schedule:
     - cron: "17 1 * * *"    # 毎日 10:17 JST(日次レポート 08:52 JST のあと)。遅れても問題ない
   workflow_dispatch:
     inputs:
+      target:
+        description: "対象(both: NOTAM と航行警報 / notam / navwarn)"
+        type: choice
+        options: ["both", "notam", "navwarn"]
+        default: "both"
       numbers:
-        description: "番号を指定(例 A6237/26,U2876/26)。指定すると描けている分も対象。空なら描けていない分を自動で選ぶ"
+        description: "NOTAM 番号を指定(例 A6237/26,U2876/26)。指定すると描けている分も対象(試験用)"
         required: false
         default: ""
+      ids:
+        description: "航行警報の番号を指定(例 辽航警423/26,沪航警561/26)。指定すると描けている分も対象(試験用)"
+        required: false
+        default: ""
+      archive:
+        description: "試験用: NOTAM 番号を過去分(archive)からも探す(書き込まない)"
+        type: boolean
+        required: false
+        default: false
       limit:
-        description: "1回で読む上限"
+        description: "1回で読む上限(それぞれ)"
         required: false
         default: "8"
       dry_run:
@@ -38,21 +52,24 @@ permissions:
   contents: write
   actions: write
 
-# 収集と同じ組にして、state_active.json を同時に書き換えない
-concurrency:
-  group: notam-collect
-  cancel-in-progress: false
+env:
+  IN_LIMIT: ${{ inputs.limit || '8' }}
+  IN_RETRY: ${{ inputs.retry && '--retry' || '' }}
+  IN_DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+  IN_MODEL: ${{ inputs.model || vars.NOTAM_AI_MODEL || '7b' }}
 
 jobs:
-  fix:
+  notam:
+    if: ${{ !inputs.target || inputs.target == 'both' || inputs.target == 'notam' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
+    # 収集と同じ組にして、state_active.json を同時に書き換えない
+    concurrency:
+      group: notam-collect
+      cancel-in-progress: false
     env:
       IN_NUMBERS: ${{ inputs.numbers }}
-      IN_LIMIT: ${{ inputs.limit || '8' }}
-      IN_RETRY: ${{ inputs.retry && '--retry' || '' }}
-      IN_DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
-      IN_MODEL: ${{ inputs.model || vars.NOTAM_AI_MODEL || '7b' }}
+      IN_ARCHIVE: ${{ inputs.archive && '--archive' || '' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -91,8 +108,7 @@ jobs:
       # 対象がなければモデルを落とさずに終わる(毎日の実行を軽くする)
       - name: Find targets
         id: list
-        run: |
-          python notam_ai_fix.py --out-dir notam_out --list --limit "$IN_LIMIT" --numbers "$IN_NUMBERS" $IN_RETRY
+        run: python notam_ai_fix.py --out-dir notam_out --list --limit "$IN_LIMIT" --numbers "$IN_NUMBERS" $IN_RETRY $IN_ARCHIVE
 
       - name: Cache model
         if: steps.list.outputs.n != '0'
@@ -103,36 +119,90 @@ jobs:
 
       - name: Get model and runtime
         if: steps.list.outputs.n != '0'
-        run: |
-          mkdir -p "$RUNNER_TEMP/models"
-          if [ "$IN_MODEL" = "7b" ]; then
-            M="$RUNNER_TEMP/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
-            URL=https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf
-          else
-            M="$RUNNER_TEMP/models/qwen2.5-3b-instruct-q4_k_m.gguf"
-            URL=https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
-          fi
-          if [ ! -s "$M" ]; then
-            curl -fL --retry 4 -o "$M" "$URL"
-          fi
-          ls -la "$RUNNER_TEMP/models"
-          echo "AI_MODEL=$M" >> "$GITHUB_ENV"
-          pip install -q --prefer-binary "llama-cpp-python>=0.3,<0.4" \
-            --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+        run: bash .github/scripts/ai_model.sh
 
       - name: Read with AI
         if: steps.list.outputs.n != '0'
-        run: |
-          python notam_ai_fix.py --out-dir notam_out --model "$AI_MODEL" --limit "$IN_LIMIT" --numbers "$IN_NUMBERS" $IN_RETRY $IN_DRY
+        run: python notam_ai_fix.py --out-dir notam_out --model "$AI_MODEL" --limit "$IN_LIMIT" --numbers "$IN_NUMBERS" $IN_RETRY $IN_DRY $IN_ARCHIVE
 
       - name: Commit updated notam_out
-        if: steps.list.outputs.n != '0' && !inputs.dry_run
+        if: steps.list.outputs.n != '0' && !inputs.dry_run && !inputs.archive
         env:
           VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           python notam_commit_state.py --out-dir notam_out --branch data
+
+      - name: Request Pages deploy
+        if: success() && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$START_SHA" ]; then
+            gh workflow run pages-deploy.yml -R "$GITHUB_REPOSITORY" --ref main || echo "could not request deploy"
+          else
+            echo "nothing pushed"
+          fi
+
+  navwarn:
+    if: ${{ !inputs.target || inputs.target == 'both' || inputs.target == 'navwarn' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    # 航行警報の収集(scrape.yml)と同じ組にして、state.json を同時に書き換えない
+    concurrency:
+      group: msa-scrape
+      cancel-in-progress: false
+    env:
+      IN_IDS: ${{ inputs.ids }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: data
+      - name: Get code from main
+        run: |
+          git fetch --depth=1 origin main
+          git archive FETCH_HEAD -- . ':(exclude).gitignore' ':(exclude)notam_out' ':(exclude)msa_out' ':(exclude)news_out' | tar -x
+          echo "START_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Decrypt data
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+        run: |
+          pip install -q cryptography requests beautifulsoup4
+          python data_crypt.py decrypt msa_out
+
+      - name: Find targets
+        id: list
+        run: python msa_ai_fix.py --out-dir msa_out --list --limit "$IN_LIMIT" --ids "$IN_IDS" $IN_RETRY
+
+      - name: Cache model
+        if: steps.list.outputs.n != '0'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: qwen2.5-${{ inputs.model || vars.NOTAM_AI_MODEL || '7b' }}-instruct-q4_k_m-v1
+
+      - name: Get model and runtime
+        if: steps.list.outputs.n != '0'
+        run: bash .github/scripts/ai_model.sh
+
+      - name: Read with AI
+        if: steps.list.outputs.n != '0'
+        run: python msa_ai_fix.py --out-dir msa_out --model "$AI_MODEL" --limit "$IN_LIMIT" --ids "$IN_IDS" $IN_RETRY $IN_DRY
+
+      - name: Commit updated msa_out
+        if: steps.list.outputs.n != '0' && !inputs.dry_run
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          python commit_state.py --out-dir msa_out --branch data
 
       - name: Request Pages deploy
         if: success() && !inputs.dry_run

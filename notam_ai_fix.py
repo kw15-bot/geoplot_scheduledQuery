@@ -83,18 +83,19 @@ EXAMPLES = [
 class LlamaReader:
     """llama.cpp(llama-cpp-python)で GGUF のモデルを読み、答えを JSON の形に縛って返す。"""
 
-    def __init__(self, model_path, threads=4):
+    def __init__(self, model_path, threads=4, system=None, examples=None, schema=None):
         from llama_cpp import Llama
+        self.system, self.examples, self.schema = system or SYSTEM, examples or EXAMPLES, schema or SCHEMA
         self.name = Path(model_path).name
         self.llm = Llama(model_path=str(model_path), n_ctx=8192, n_threads=threads, verbose=False, seed=0)
 
     def __call__(self, e_text):
-        msgs = [{"role": "system", "content": SYSTEM}]
-        for q, a in EXAMPLES:
-            msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": json.dumps(a)}]
+        msgs = [{"role": "system", "content": self.system}]
+        for q, a in self.examples:
+            msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": json.dumps(a, ensure_ascii=False)}]
         msgs.append({"role": "user", "content": e_text})
         out = self.llm.create_chat_completion(messages=msgs, temperature=0, max_tokens=3000,
-                                              response_format={"type": "json_object", "schema": SCHEMA})
+                                              response_format={"type": "json_object", "schema": self.schema})
         return out["choices"][0]["message"]["content"]
 
 
@@ -337,10 +338,25 @@ def main(argv=None):
     ap.add_argument("--numbers", default="", help="この番号だけ(カンマ区切り。地図にできているものも試す。試験用)")
     ap.add_argument("--retry", action="store_true", help="前に使わなかった NOTAM も読み直す")
     ap.add_argument("--dry-run", action="store_true", help="書き込まない")
+    ap.add_argument("--archive", action="store_true",
+                    help="試験用: --numbers の番号を過去分(archive)からも探す。書き込まない(dry-run になる)")
     a = ap.parse_args(argv)
     out = Path(a.out_dir)
     active = C.read_json(out / "state_active.json", {})
     numbers = {n.strip() for n in a.numbers.split(",") if n.strip()} or None
+    if a.archive and numbers:
+        a.dry_run = True
+        have = {r.get("number") for r in active.values()}
+        for f in sorted((out / "archive").glob("*.geojson")):
+            for ft in C.read_json(f, {}).get("features", []):
+                p = ft.get("properties") or {}
+                if p.get("number") in numbers and p.get("number") not in have:
+                    raw = p.get("raw_text") or ""
+                    q = re.search(r"Q\)[^\n]*/(\d{4}[NS]\d{5}[EW])(\d{3})", raw)
+                    active[f"archive:{p['number']}"] = {**p, "icao_text": raw, "geometry": ft.get("geometry"),
+                                                        "type": p.get("notam_type") or "N",
+                                                        "coordinates": q.group(1) if q else None}
+                    have.add(p.get("number"))
     todo = candidates(active, numbers, a.retry)
     print(f"[ai] 対象 {len(todo)} 件(1回の上限 {a.limit} 件): " + ", ".join(r.get("number") or "?" for _, r, _ in todo[:30]))
     if a.list:

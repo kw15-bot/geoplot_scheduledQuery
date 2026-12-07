@@ -35,6 +35,8 @@ import msa_scraper as M
 from geo_checks import ring_area_km2, ring_self_intersects  # noqa: F401  (dev/test_msa_shapes.py も使う)
 
 JST = dt.timezone(dt.timedelta(hours=9))
+# 形の問題(AI に読み直させる対象。msa_ai_fix.py と msa_scraper._keep_ai_groups が使う)。期間不明・範囲外・面積は含めない
+SHAPE_ISSUE_WORDS = ("円・円弧・扇形", "の記述があるのに", "本文の座標", "図形が無い", "交差", "2点だけの線")
 AREA_MAX_KM2 = 100000      # 琼航警131/26(約5.5万km²)のような本物の広い訓練区域もある
 BBOX = (0.0, 45.0, 100.0, 135.0)          # lat_min, lat_max, lon_min, lon_max
 

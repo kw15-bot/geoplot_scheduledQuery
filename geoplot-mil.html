@@ -1077,7 +1077,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.5.7';
+const APP_VERSION = 'v5.5.8';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1186,6 +1186,7 @@ function pdfHideSelectors(){
 // v5.5.5: AI が補った NOTAM の面(geometry_source ai-polygon)も一覧・地図に出す(見た目は他の面と同じ)
 // v5.5.6: AI が補った面に控えめな目印(一覧カードに薄い「AI読取」タグ、ポップアップに薄い1行)。地図の線はそのまま
 // v5.5.7: 目印はタグ・説明行をやめ、NOTAM 番号(見出し)を斜体にするだけにした(ユーザー指示)。マウスを載せると「AI が本文から読み取った図形」
+// v5.5.8: 航行警報も AI が補った区域(properties.ai_read、msa_ai_fix.py)は警報名を斜体にする(一覧カード・ポップアップ)
 // v5.5.4: 報道の翻訳を失敗しにくく(順に送る・送り直す・別の窓口)。失敗したらボタンに「翻訳できず・再試行」
 // v5.5.3: NOTAM の FIR は最初から全部にチェック(外したものを隠す)。航行警報の海事局(Archive・All)も同じチェックボックスに
 // v5.5.2: 距離計測中は図形をクリックしても選択にならず、計測の頂点になる(図形より計測を優先)
@@ -4511,7 +4512,7 @@ function renderWarnList(){
       ? `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-map-toggle="${esc(canonicalKey(it.url))}" ${it._mapVisible ? 'checked' : ''}> 地図に表示</label>`
       : '';
     div.innerHTML = `
-      <span class="wtitle">${esc(it.title)}</span>
+      <span class="wtitle${it.ai_read ? ' ai-read" title="AI が本文から読み取った区域' : ''}">${esc(it.title)}</span>
       <div class="wmeta"><span>${esc(it.bureau)}</span><span>${esc(it.date||'')}</span></div>
       ${coordHtml}
       ${validityHtml}
@@ -4591,7 +4592,7 @@ function popupHtml(it, extra=''){
   const shpBtn = (it.points && it.points.length)
     ? `<button class="pop-link shp-pop-link" data-shp-btn="${esc(canonicalKey(it.url))}">${SHP_ICON_SVG}Export to Shp</button>`
     : '';
-  return `<div class="pop-title">${esc(it.title)}</div><div class="pop-mono">${esc(it.bureau)} / ${esc(it.date)}</div>${validityNote}${revokedNote}${listMissingNote}${extra}<a href="${esc(it.url)}" target="_blank" rel="noopener">原文を開く →</a>${pdfBtn}${shpBtn}`;
+  return `<div class="pop-title${it.ai_read ? ' ai-read" title="AI が本文から読み取った区域' : ''}">${esc(it.title)}</div><div class="pop-mono">${esc(it.bureau)} / ${esc(it.date)}</div>${validityNote}${revokedNote}${listMissingNote}${extra}<a href="${esc(it.url)}" target="_blank" rel="noopener">原文を開く →</a>${pdfBtn}${shpBtn}`;
 }
 
 // Manual-mode equivalent of popupHtml() -- there's no bureau/date/URL/validity here (that
@@ -4791,7 +4792,7 @@ function importGeoJSON(text, sourceLabel='インポート'){
     // visibility) on every 15-min auto-refresh once a token rotated.
     const key = props.url ? canonicalKey(props.url) : (sourceLabel + '-' + (props.title || Math.random().toString(36).slice(2)));
     if (!grouped.has(key)){
-      grouped.set(key, { title: props.title || '(無題)', url: props.url || '', date: props.date || '', bureau: props.bureau || sourceLabel, byIndex: new Map(), noIndex: [], validStart: props.valid_start || null, validEnd: props.valid_end || null, validRaw: props.valid_raw || null, rawText: props.raw_text || null, detailGaveUp: !!props.detail_gave_up, revoked: !!props.revoked, revokedBy: props.revoked_by || null, listMissing: !!props.list_missing, listMissingSince: props.list_missing_since || null });
+      grouped.set(key, { title: props.title || '(無題)', url: props.url || '', date: props.date || '', bureau: props.bureau || sourceLabel, byIndex: new Map(), noIndex: [], validStart: props.valid_start || null, validEnd: props.valid_end || null, validRaw: props.valid_raw || null, rawText: props.raw_text || null, detailGaveUp: !!props.detail_gave_up, revoked: !!props.revoked, revokedBy: props.revoked_by || null, listMissing: !!props.list_missing, listMissingSince: props.list_missing_since || null, aiRead: !!props.ai_read });
     }
     if (!f.geometry) return; // metadata-only feature (no coordinates could be extracted) — already registered above
     const grp = geometryToGroup(f.geometry);
@@ -4833,7 +4834,7 @@ function importGeoJSON(text, sourceLabel='インポート'){
       ? { start: new Date(val.validStart), end: new Date(val.validEnd),
           periods: (val.validRaw || []).map(r => ({ raw: r })) }
       : null;
-    const it = { title: val.title, url: val.url, date: val.date, bureau: val.bureau, groups, groupValidity, points: groups.flat(), validity, military:true, detailFetched:true, lastError:null, raw_text: val.rawText, detail_gave_up: val.detailGaveUp, revoked: val.revoked, revoked_by: val.revokedBy, list_missing: val.listMissing, list_missing_since: val.listMissingSince };
+    const it = { title: val.title, url: val.url, date: val.date, bureau: val.bureau, groups, groupValidity, points: groups.flat(), validity, military:true, detailFetched:true, lastError:null, raw_text: val.rawText, detail_gave_up: val.detailGaveUp, revoked: val.revoked, revoked_by: val.revokedBy, list_missing: val.listMissing, list_missing_since: val.listMissingSince, ai_read: val.aiRead };
     // Re-imports (the 15-min auto-refresh, or a manual re-drop) build a brand-new `it`
     // object every time. Two things must carry forward from the previous entry with the
     // same canonicalKey (see above), or a rotated access token would reset/duplicate them:
