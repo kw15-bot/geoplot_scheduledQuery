@@ -107,7 +107,7 @@ class LlamaReader:
 # ----------------------------------------------------------------------------- 確かめる
 def _text_coords(e_text):
     """本文の座標 {(lon, lat) を丸めたもの}。"""
-    t = C.clean_e_text(e_text)
+    t = re.sub(r"(\d)\s+\.(\d)", r"\1.\2", C.clean_e_text(e_text))     # E4625/26「N405104\r\n.3E」
     out = set()
     for m in C._TEXT_COORD.finditer(t):
         pt = C._coord_pt(m)
@@ -132,7 +132,7 @@ def prep_text(e_text):
     t = C.notam_route_segments._NAVAID.sub(r"\1 ", t)
     t = C._NAVAID_QUOTED_FIRST.sub(r"\1 ", t)
     t = C._NAVAID_NO_QUOTE.sub(r"\1 ", t)
-    t = re.sub(r"(\d) +\.(\d)", r"\1.\2", t)
+    t = re.sub(r"(\d)\s+\.(\d)", r"\1.\2", t)
     t = re.sub(r" *- *", "-", t)
     return re.sub(r"\s+", " ", t).strip()
 
@@ -189,18 +189,23 @@ _CIRCLE_WORDS = re.compile(r"RADIUS|CIRCLE|CENTRED|CENTERED|CENTER|CENTRE")
 _BAND_WORDS = re.compile(r"EACH SIDE|EITHER SIDE|BOTH SIDES|WIDTH|WIDE")
 
 
+_UNIT_M = {"KM": 1000.0, "NM": 1852.0, "M": 1.0}
+
+
 def _value_in_text(value, unit, text):
     """半径・幅の数字が、その単位つきで本文に書いてあるか(AI が作った数字を使わないため)。"""
     try:
         v = float(value)
     except (TypeError, ValueError):
         return False
-    words = _UNIT_WORDS.get(str(unit or "").upper())
-    if not words or v <= 0:
+    u = str(unit or "").upper()
+    if u not in _UNIT_M or v <= 0:
         return False
-    for m in re.finditer(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(" + words + r")(?![A-Z])", text):
-        if abs(float(m.group(1)) - v) < 1e-6:
-            return True
+    # 本文の「数字＋単位」と同じ長さなら、単位を換えた答え(本文 500M、答え 0.5KM)も認める(U2960/26)
+    for uu, words in _UNIT_WORDS.items():
+        for m in re.finditer(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(" + words + r")(?![A-Z])", text):
+            if abs(float(m.group(1)) * _UNIT_M[uu] - v * _UNIT_M[u]) <= 1e-6 * max(1.0, v * _UNIT_M[u]):
+                return True
     return False
 
 

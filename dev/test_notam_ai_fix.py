@@ -102,12 +102,24 @@ class AiFix(unittest.TestCase):
                                                                   "N223938.1E1134838.2"], "each_side": 10, "unit": "KM"}]})
         with self.assertRaisesRegex(A.Rejected, "本文に無い帯の幅"):
             self.build(band, r)
-        # 単位を勝手に換えた半径も使わない(本文 2500M、答え 2.5KM)
+        # 単位を換えても同じ長さなら使う(本文 2500M、答え 2.5KM。U2960/26 の 500M→0.5KM)。長さが違えば使わない
         e2 = "UNMANNED ACFT: 2500M RADIUS CENTRED ON 230635N 1201626E."
         r2 = rec(e=e2, coords="2306N12016E", radius="005")
         k = json.dumps({"shapes": [{"kind": "circle", "center": "230635N1201626E", "radius": 2.5, "unit": "KM"}]})
+        self.build(k, r2)
+        k = json.dumps({"shapes": [{"kind": "circle", "center": "230635N1201626E", "radius": 2.4, "unit": "KM"}]})
         with self.assertRaisesRegex(A.Rejected, "本文に無い円の半径"):
             self.build(k, r2)
+
+    def test_space_before_decimal_seconds(self):
+        # E4625/26「N405104 .3E1114731.6」: AI は空白を詰めて答える。確かめ側も同じ座標とみなす
+        e = ("ADD TEMPO MOVING OBSTACLE WI FLW AREA: N405110.0E1114729.7-N405117.8E1114752.3-N405108.4E1114755.0-"
+             "N405104 .3E1114731.6 ALT:1,152.8M")
+        r = rec(e=e, coords="4051N11148E", radius="001")
+        ans = json.dumps({"shapes": [{"kind": "polygon", "points": ["N405110.0E1114729.7", "N405117.8E1114752.3",
+                                                                    "N405108.4E1114755.0", "N405104.3E1114731.6"]}]})
+        g, _ = self.build(ans, r)
+        self.assertEqual(len(g["coordinates"][0]), 5)
 
     def test_run_writes_and_remembers(self):
         active = {"1": rec()}

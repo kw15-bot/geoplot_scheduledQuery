@@ -754,6 +754,10 @@ class TextOverQlineCircle20261125(unittest.TestCase):
     def test_space_before_decimal(self):
         rings = C.parse_text_polygons("N405110.0E1114729.7-N405117.8E1114752.3-N405108.4E1114755.0-N405104 .3E1114731.6 ALT")
         self.assertEqual(len(rings[0]), 5)
+        # 実際の本文は小数点の前が改行だった(2026-12-07、AI の試験で見つかった。それまで4点目が落ちて三角形)
+        e = ("ADD TEMPO MOVING OBSTACLE MARKED WITH LGTS WI FLW AREA: N405110.0E1114729.7-N405117.8E1114752.3-"
+             "N405108.4E1114755.0-N405104\r\n.3E1114731.6 \r\nALT:1,152.8M")
+        self.assertEqual([len(r) for r in C.text_rings(e)], [5])
 
     def test_near_close_typo_dropped_only_if_it_crosses(self):
         ring = C.parse_text_polygons("WI 0656N10836E-0649N10906E-0545N10850E-0552N10823E-0656N10838E DUE")[0]
