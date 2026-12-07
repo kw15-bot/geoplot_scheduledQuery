@@ -33,7 +33,7 @@ from pathlib import Path
 import msa_check as K
 import msa_scraper as M
 from geo_checks import ring_area_km2
-from notam_ai_fix import LlamaReader, Rejected
+from notam_ai_fix import LlamaReader, Rejected, ask
 
 UNIT_KM = {"KM": 1.0, "NM": 1.852, "M": 0.001}
 _UNIT_WORDS = {"KM": r"千米|公里|KM", "NM": r"海里|NM|NMI", "M": r"米|M"}
@@ -66,7 +66,8 @@ Rules:
 - 以P为圆心/为中心 with 半径R or R为半径 or R范围: a circle {"kind":"circle","center":P,"radius":R,"unit":...}.
 - 以P为圆心，方位A°-B°，半径R的扇形: {"kind":"sector","center":P,"radius":R,"unit":...,"from_deg":A,"to_deg":B}.
 - 以V为顶点 with two end points (端点) joined by an arc (圆弧): {"kind":"sector_ends","center":V,"points":[...]} where points are the other corner points in the written order and the LAST TWO are the two arc end points (add radius/unit only if written).
-- Units: 海里 = NM, 千米 or 公里 = KM, 米 = M. Use only numbers written in the text.
+- Units: 海里 = NM, 千米 or 公里 = KM, 米 = M. Use only numbers written in the text; never compute or guess a radius or angle.
+- List every area exactly once (do not give the same area both as a polygon and as a sector_ends). Do not leave out any area.
 - Ignore dates, times and depths. If there is no area, answer {"shapes":[]}."""
 
 EXAMPLES = [
@@ -74,6 +75,15 @@ EXAMPLES = [
      "另在以38-10.00N 121-30.00E为圆心，半径3海里的圆形区域内实弹射击。禁止驶入。",
      {"shapes": [{"kind": "polygon", "points": ["38-31.70N120-54.60E", "38-26.10N120-50.70E", "38-21.32N121-01.47E"]},
                  {"kind": "circle", "center": "38-10.00N 121-30.00E", "radius": 3, "unit": "NM"}]}),
+    ("渤海，7月21日0000时至7月23日2400时，以N 40°10′00″、E 120°10′00″为顶点，正东方向至N40°10′00″、E 120°20′00″，"
+     "再至N40°05′00″、E 120°25′00″端点，顶点正南方向至N39°58′00″、E 120°10′00″端点，以顶点为中心半径22公里的部分圆弧将两个端点连接，"
+     "形成不规则的闭合范围。该区域内进行实弹射击活动。",
+     {"shapes": [{"kind": "sector_ends", "center": "N 40°10′00″、E 120°10′00″", "radius": 22, "unit": "KM",
+                  "points": ["N40°10′00″、E 120°20′00″", "N40°05′00″、E 120°25′00″", "N39°58′00″、E 120°10′00″"]}]}),
+    ("渤海，9月6日0000时至9月7日2400时，以N 40°10′00″、E 120°10′00″为顶点，正东方向至正南、圆心角为90°的扇形区域。"
+     "该扇形区域所对应圆弧的2个端点坐标分别为N 40°10′00″、E 120°25′00″和N 39°59′00″、E 120°10′00″。",
+     {"shapes": [{"kind": "sector_ends", "center": "N 40°10′00″、E 120°10′00″",
+                  "points": ["N 40°10′00″、E 120°25′00″", "N 39°59′00″、E 120°10′00″"]}]}),
     ("东海，12月3日0800时至1600时，以31-24.54N/121-48.16E为圆心，方位158°-194°，半径5千米的扇形海域内进行实弹射击。",
      {"shapes": [{"kind": "sector", "center": "31-24.54N/121-48.16E", "radius": 5, "unit": "KM",
                   "from_deg": 158, "to_deg": 194}]}),
@@ -247,6 +257,26 @@ def build_from_answer(answer, raw):
     return groups, desc
 
 
+def _used_text_keys(groups, raw):
+    """groups が使っている本文の座標(円・円弧の点は除く。円の中心は円周の平均で数える)。"""
+    distinct = {_key(p) for p in text_points(raw)}
+    used = set()
+    for g in groups or []:
+        ring = [p for p in g if p.get("fmt") == "CIRCLE"]
+        if ring:
+            used.add((round(sum(p["lat"] for p in ring) / len(ring), 4), round(sum(p["lon"] for p in ring) / len(ring), 4)))
+        used.update(_key(p) for p in g if p.get("fmt") not in ("CIRCLE", "ARC"))
+    return used & distinct
+
+
+def _not_fewer_points(old_groups, new_groups, raw):
+    """AI の区域が、今の図形より本文の座標を少なくしか使っていない(区域の読み落とし)なら Rejected。
+    辽航警380/26 の試験で、8区域のうち7区域だけを正しく答えた例があった。"""
+    old, new = _used_text_keys(old_groups, raw), _used_text_keys(new_groups, raw)
+    if len(new) < len(old):
+        raise Rejected(f"今の図形が使う本文の座標 {len(old)} 個のうち {len(old - new)} 個を使っていない(区域の読み落とし)")
+
+
 # ----------------------------------------------------------------------------- 比べる
 def _rings(groups):
     out = []
@@ -306,13 +336,20 @@ def run(state, geojson, reader, limit=8, ids=None, retry=False, model_name="", l
     for key, it in candidates(state, geojson, ids, retry)[:limit]:
         name = it.get("own_id") or it.get("title") or key
         try:
-            answer = reader(prep_text(it.get("raw_text")))
+            answer = ask(reader, prep_text(it.get("raw_text")), bool(text_points(it.get("raw_text"))))
         except Exception as ex:  # noqa: BLE001
             results.append((name, "error", str(ex)))
             log(f"[ai] {name}: AI の実行に失敗 {ex}")
             continue
         try:
             groups, desc = build_from_answer(answer, it.get("raw_text"))
+        except Rejected as ex:
+            it["ai"] = {"status": "rejected", "model": model_name, "at": now, "reason": str(ex), "answer": answer[:2000]}
+            results.append((name, "rejected", str(ex)))
+            log(f"[ai] {name}: 使わない — {ex} / 答え {answer[:300]}")
+            continue
+        try:
+            _not_fewer_points(it.get("groups"), groups, it.get("raw_text"))
         except Rejected as ex:
             it["ai"] = {"status": "rejected", "model": model_name, "at": now, "reason": str(ex), "answer": answer[:2000]}
             results.append((name, "rejected", str(ex)))

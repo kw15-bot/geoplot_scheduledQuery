@@ -63,15 +63,20 @@ Rules:
 - A closed area is {"kind":"polygon","points":[...]} with the points in the written order (do not repeat the first point at the end).
 - A circle is {"kind":"circle","center":"<point>","radius":<number>,"unit":"KM"|"NM"|"M"}.
 - A strip "N KM EACH SIDE OF" / "EITHER SIDE OF" a line is {"kind":"band","points":[...],"each_side":<number>,"unit":"KM"|"NM"}.
-- Ignore route closures, temporary waypoint definitions, frequencies, altitudes and times.
+- An area written as "AREA(BOUNDED BY: ... BACK TO START)", "WI FLW AREA ...", "SEGMENT WI FLW AREA ... CLSD" is a polygon: list its points.
+- Ignore a closure of a single route segment between two points (e.g. "W66 SEGMENT ABC-DEF CLSD"), temporary waypoint definitions, frequencies, altitudes and times.
 - Coordinates listed after "AREA AS FLW", "WI FLW AREA", "AREA 1:" etc. form a polygon even without "BACK TO START"; several numbered areas are several polygons.
 - Use circle or band ONLY when the text says RADIUS / CIRCLE or EACH SIDE / WIDTH, with the number written in the text.
+- Never compute or guess a number; use only numbers written in the text.
 - If the text defines no shape, answer {"shapes":[]}."""
 
 EXAMPLES = [
     ("A TEMPORARY RESTRICTED AREA ESTABLISHED BOUNDED BY: N300000E1200000-ABCDE-N301000E1203000-HUANGPU 'XYZ' VOR/DME, "
      "BACK TO START. VERTICAL LIMITS:SFC-6000M.",
      {"shapes": [{"kind": "polygon", "points": ["N300000E1200000", "ABCDE", "N301000E1203000", "XYZ"]}]}),
+    ("ALL ACFT ARE FORBIDDEN TO FLY INTO THE AREA(BOUNDED BY: N401447E0870152-N375936E0870641-ABCDE-FGHIJ BACK TO START) "
+     "AT 11,300M AND ABOVE.",
+     {"shapes": [{"kind": "polygon", "points": ["N401447E0870152", "N375936E0870641", "ABCDE", "FGHIJ"]}]}),
     ("THE AREA WITHIN A CIRCLE CENTERED AT N250000E1210000 WITH RADIUS OF 15KM. AND THE AREA WITHIN KILOT-N261000E1191000-"
      "PUDONG VOR PDO WITH EACH SIDE OF 10KM CLSD.",
      {"shapes": [{"kind": "circle", "center": "N250000E1210000", "radius": 15, "unit": "KM"},
@@ -127,8 +132,25 @@ def prep_text(e_text):
     t = C.notam_route_segments._NAVAID.sub(r"\1 ", t)
     t = C._NAVAID_QUOTED_FIRST.sub(r"\1 ", t)
     t = C._NAVAID_NO_QUOTE.sub(r"\1 ", t)
+    t = re.sub(r"(\d) +\.(\d)", r"\1.\2", t)
     t = re.sub(r" *- *", "-", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+RETRY_HINT = "\n\n(Note: this text contains coordinates. If they define an area, circle or strip, list it.)"
+
+
+def ask(reader, text, has_coords):
+    """AI に聞く。座標があるのに「形なし」と答えたら、一言添えてもう1回だけ聞く。"""
+    answer = reader(text)
+    if has_coords:
+        try:
+            empty = not (json.loads(answer).get("shapes"))
+        except (ValueError, AttributeError):
+            empty = False
+        if empty:
+            answer = reader(text + RETRY_HINT)
+    return answer
 
 
 class Rejected(Exception):
@@ -306,7 +328,7 @@ def run(active, reader, idx, limit=8, numbers=None, retry=False, model_name="", 
     for rid, rec, e in candidates(active, numbers, retry)[:limit]:
         num = rec.get("number")
         try:
-            answer = reader(prep_text(e))
+            answer = ask(reader, prep_text(e), bool(_text_coords(e)))
         except Exception as ex:  # noqa: BLE001
             results.append((num, "error", str(ex)))
             log(f"[ai] {num}: AI の実行に失敗 {ex}")
