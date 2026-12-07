@@ -1660,6 +1660,23 @@ def _order_ring_points(points):
     return sorted(points, key=lambda p: math.atan2(p["lat"] - lat0, p["lon"] - lon0))
 
 
+def _keep_ai_groups(item, new_groups):
+    """2026-12-07: AI が補った区域(item["ai"]["status"] == "accepted"、msa_ai_fix.py)を残すか。
+    読み取り直した new_groups にまだ形の問題(msa_check の SHAPE_ISSUE_WORDS)があるなら残す(True)。
+    問題が消えた(読み取りが直った)なら読み取りに戻し、ai は superseded にする(False)。"""
+    ai = item.get("ai") or {}
+    if ai.get("status") != "accepted":
+        return False
+    import msa_check  # 循環 import を避けるためここで読む
+    tmp = {**item, "groups": new_groups, "military": True}
+    tmp.pop("ai", None)
+    feats = build_geojson({"k": tmp})["features"]
+    if any(any(w in s for w in msa_check.SHAPE_ISSUE_WORDS) for s in msa_check.check_item(tmp, feats)):
+        return True
+    item["ai"] = {**ai, "status": "superseded"}
+    return False
+
+
 def build_geojson(state):
     features = []
     # Sorted (by URL key), not raw dict-insertion order, for the same reason
@@ -1698,6 +1715,8 @@ def build_geojson(state):
         }
         if item.get("detail_gave_up"):
             base_props["detail_gave_up"] = True
+        if (item.get("ai") or {}).get("status") == "accepted":
+            base_props["ai_read"] = True        # 2026-12-07: AI が補った区域(ビューアは警報名を斜体にする)
         if item.get("raw_text"):
             base_props["raw_text"] = item["raw_text"]
         if validity:
@@ -2106,6 +2125,8 @@ def run_once(args, keywords):
                           expect_url_contains=_canonical_article_key(fetch_url))
             text = extract_article_body(html)
             groups = parse_coordinate_groups(text)
+            if _keep_ai_groups(state[key], groups):
+                groups = state[key]["groups"]
             points = [p for g in groups for p in g]
             validity = summarize_validity(text)
             state[key]["groups"] = groups
@@ -2183,7 +2204,7 @@ def run_once(args, keywords):
         if it.get("military") and it.get("raw_text") and it.get("groups"):
             if bracketed_area_boundaries_for(it["raw_text"]):
                 regrouped = parse_coordinate_groups(it["raw_text"])
-                if len(regrouped) != len(it["groups"]):
+                if len(regrouped) != len(it["groups"]) and not _keep_ai_groups(it, regrouped):
                     it["groups"] = regrouped
                     it["points"] = [p for g in regrouped for p in g]
 
@@ -2194,7 +2215,8 @@ def run_once(args, keywords):
     for it in state.values():
         if it.get("military") and it.get("raw_text") and it.get("groups") and needs_shape_regroup(it["raw_text"]):
             regrouped = parse_coordinate_groups(it["raw_text"])
-            if [len(g) for g in regrouped] != [len(g) for g in it["groups"]]:     # 2026-10-19: 点の数で比べる(鲁航警629/26)
+            if ([len(g) for g in regrouped] != [len(g) for g in it["groups"]]     # 2026-10-19: 点の数で比べる(鲁航警629/26)
+                    and not _keep_ai_groups(it, regrouped)):
                 it["groups"] = regrouped
                 it["points"] = [p for g in regrouped for p in g]
 
