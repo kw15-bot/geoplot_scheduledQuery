@@ -294,8 +294,10 @@ def send_ntfy(payload, post=None):
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not topic:
         return None
-    msg = {"topic": topic, "title": "警報状況表示", "message": payload.get("title") or payload.get("body") or "新着",
-           "click": payload.get("url") or VIEWER_URL, "priority": 4, "tags": ["rotating_light"]}
+    msg = {"topic": topic, "title": payload.get("ntfy_title") or "警報状況表示",
+           "message": payload.get("title") or payload.get("body") or "新着",
+           "click": payload.get("url") or VIEWER_URL, "priority": payload.get("priority") or 4,
+           "tags": payload.get("tags") or ["rotating_light"]}
     data = json.dumps(msg, ensure_ascii=False).encode("utf-8")
     if post:
         return post(NTFY_SERVER + "/", data, {"Content-Type": "application/json"})

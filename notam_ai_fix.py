@@ -137,6 +137,19 @@ def prep_text(e_text):
     return re.sub(r"\s+", " ", t).strip()
 
 
+def write_output_summary(res):
+    """結果を GITHUB_OUTPUT の summary(1行の JSON)に書く。ワークフローの最後の通知(ai_notify.py)が使う。
+    'same'(今の読み取りと同じ形)は数えない。"""
+    import os
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    out = {"ok": [r[0] for r in res if r[1] == "accepted"],
+           "ng": [[r[0], (r[2] or "")[:60]] for r in res if r[1] in ("rejected", "error")]}
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("summary=" + json.dumps(out, ensure_ascii=False) + "\n")
+
+
 RETRY_HINT = "\n\n(Note: this text contains coordinates. If they define an area, circle or strip, list it.)"
 
 
@@ -400,6 +413,7 @@ def main(argv=None):
     idx = C.notam_route_segments.load_index()
     res = run(active, reader, idx, a.limit, numbers, a.retry, reader.name)
     ok = [r for r in res if r[1] == "accepted"]
+    write_output_summary(res)
     summary = Path(__import__("os").environ.get("GITHUB_STEP_SUMMARY", "/dev/null"))
     try:
         with open(summary, "a", encoding="utf-8") as f:

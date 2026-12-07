@@ -33,7 +33,7 @@ from pathlib import Path
 import msa_check as K
 import msa_scraper as M
 from geo_checks import ring_area_km2
-from notam_ai_fix import LlamaReader, Rejected, ask
+from notam_ai_fix import LlamaReader, Rejected, ask, write_output_summary
 
 UNIT_KM = {"KM": 1.0, "NM": 1.852, "M": 0.001}
 _UNIT_WORDS = {"KM": r"千米|公里|KM", "NM": r"海里|NM|NMI", "M": r"米|M"}
@@ -397,6 +397,7 @@ def main(argv=None):
         sys.exit("--model が要ります")
     reader = LlamaReader(a.model, system=SYSTEM, examples=EXAMPLES, schema=SCHEMA)
     res = run(state, geojson, reader, a.limit, ids, a.retry, reader.name)
+    write_output_summary(res)
     try:
         with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8") as f:
             f.write(f"## AI による航行警報の補い\n\n対象 {len(todo)} 件、試した {len(res)} 件、"
