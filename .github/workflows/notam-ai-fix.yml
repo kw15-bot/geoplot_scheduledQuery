@@ -239,3 +239,67 @@ jobs:
           AI_NOTAM: ${{ needs.notam.outputs.summary }}
           AI_NAVWAR: ${{ needs.navwarn.outputs.summary }}
         run: python ai_notify.py
+
+  # 2026-12-08: 日次まとめ(daily_summary.py)。AI のあとに、点検のエラー → Qwen が直せたか → 直した結果 の順で
+  # 1枚にまとめ、notam_out/reports/summary_YYYY-MM-DD.md(暗号化)に書く。reports.html の「まとめ」タブで読める。
+  summary:
+    needs: [notam, navwarn]
+    if: ${{ always() && !inputs.dry_run && !inputs.archive }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: data
+      - name: Get code from main
+        run: |
+          git fetch --depth=1 origin main
+          git archive FETCH_HEAD -- . ':(exclude).gitignore' ':(exclude)notam_out' ':(exclude)msa_out' ':(exclude)news_out' | tar -x
+          echo "START_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Decrypt data
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+        run: |
+          pip install -q cryptography requests beautifulsoup4
+          python data_crypt.py decrypt notam_out/state_active.json.enc notam_out/notam_cn.geojson.enc msa_out news_out/news.json.enc news_out/jfjb/index.json.enc
+
+      - name: Write summary
+        run: |
+          echo "DAY=$(TZ=Asia/Tokyo date +%Y-%m-%d)" >> "$GITHUB_ENV"
+          python daily_summary.py
+
+      # reports/summary_* はこのジョブしか書かないので、ほかの push と競合しても rebase で解消できる
+      - name: Commit summary
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+        run: |
+          f="notam_out/reports/summary_${DAY}.md"
+          python data_crypt.py encrypt "$f"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "$f.enc"
+          if git diff --staged --quiet; then
+            echo "no changes"; exit 0
+          fi
+          git commit -m "Daily summary ${DAY} [skip ci]"
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin data && git push origin HEAD:data && exit 0
+            sleep $((i * 5))
+          done
+          exit 1
+
+      - name: Request Pages deploy
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$START_SHA" ]; then
+            gh workflow run pages-deploy.yml -R "$GITHUB_REPOSITORY" --ref main || echo "could not request deploy"
+          else
+            echo "nothing pushed"
+          fi

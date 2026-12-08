@@ -92,6 +92,7 @@ h1.page{font-size:18px;margin:0;letter-spacing:.04em;}
 'use strict';
 // 種類ごとのファイル(Pages 上の相対パス)。prefix_YYYY-MM-DD.md.enc
 const KINDS = [
+  { id:'summary', label:'まとめ', dir:'notam_out/reports', prefix:'summary_' },   // 2026-12-08: エラー → Qwen の対処 → 結果(daily_summary.py)
   { id:'report', label:'日次レポート', dir:'notam_out/reports', prefix:'notam_report_' },
   { id:'notam', label:'NOTAM 描画チェック', dir:'notam_out/reports', prefix:'notam_check_' },
   { id:'navwarn', label:'航行警報 描画チェック', dir:'msa_out/reports', prefix:'msa_check_' },
@@ -229,7 +230,7 @@ $('#gate').addEventListener('submit', async e => {
     $('#gate').hidden = true; $('#app').hidden = false; $('#pw').value = '';
     $('#note').textContent = `公開: ${index.generated || ''}`;
     const [hk, hd] = decodeURIComponent(location.hash.slice(1)).split('/');
-    pick(KINDS.find(k => k.id === hk) || KINDS[0], hd);
+    pick(KINDS.find(k => k.id === hk) || KINDS.find(k => datesFor(k).length) || KINDS[0], hd);
   }catch(err){
     msg.textContent = `読み込めませんでした（${err.message || err}）`;
   }finally{
