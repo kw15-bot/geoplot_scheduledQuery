@@ -318,7 +318,7 @@ def compare(old_groups, new_groups):
 # ----------------------------------------------------------------------------- 対象
 def candidates(state, geojson, ids=None, retry=False, now=None):
     if ids:
-        return [(k, it) for k, it in sorted(state.items()) if it.get("own_id") in ids and it.get("raw_text")]
+        return [(k, it, []) for k, it in sorted(state.items()) if it.get("own_id") in ids and it.get("raw_text")]
     now = now or dt.datetime.now(dt.timezone.utc)
     out = []
     key_of = {id(v): k for k, v in state.items()}
@@ -326,15 +326,16 @@ def candidates(state, geojson, ids=None, retry=False, now=None):
         st = (item.get("ai") or {}).get("status")
         if st in ("accepted", "same") or (st == "rejected" and not retry):
             continue
-        if any(any(w in s for w in K.SHAPE_ISSUE_WORDS) for s in issues):
-            out.append((key_of[id(item)], item))
+        shape = [s for s in issues if any(w in s for w in K.SHAPE_ISSUE_WORDS)]
+        if shape:
+            out.append((key_of[id(item)], item, shape))   # shape: 元のエラー(日次まとめ用に ai["issues"] に残す)
     return out
 
 
 def run(state, geojson, reader, limit=8, ids=None, retry=False, model_name="", log=print):
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     results = []
-    for key, it in candidates(state, geojson, ids, retry)[:limit]:
+    for key, it, issues in candidates(state, geojson, ids, retry)[:limit]:
         name = it.get("own_id") or it.get("title") or key
         try:
             answer = ask(reader, prep_text(it.get("raw_text")), bool(text_points(it.get("raw_text"))))
@@ -345,26 +346,26 @@ def run(state, geojson, reader, limit=8, ids=None, retry=False, model_name="", l
         try:
             groups, desc = build_from_answer(answer, it.get("raw_text"))
         except Rejected as ex:
-            it["ai"] = {"status": "rejected", "model": model_name, "at": now, "reason": str(ex), "answer": answer[:2000]}
+            it["ai"] = {"status": "rejected", "model": model_name, "at": now, "reason": str(ex), "answer": answer[:2000], "issues": issues}
             results.append((name, "rejected", str(ex)))
             log(f"[ai] {name}: 使わない — {ex} / 答え {answer[:300]}")
             continue
         try:
             _not_fewer_points(it.get("groups"), groups, it.get("raw_text"))
         except Rejected as ex:
-            it["ai"] = {"status": "rejected", "model": model_name, "at": now, "reason": str(ex), "answer": answer[:2000]}
+            it["ai"] = {"status": "rejected", "model": model_name, "at": now, "reason": str(ex), "answer": answer[:2000], "issues": issues}
             results.append((name, "rejected", str(ex)))
             log(f"[ai] {name}: 使わない — {ex} / 答え {answer[:300]}")
             continue
         same, cmp = compare(it.get("groups"), groups)
         if same:
-            it["ai"] = {"status": "same", "model": model_name, "at": now}
+            it["ai"] = {"status": "same", "model": model_name, "at": now, "issues": issues}
             results.append((name, "same", cmp))
             log(f"[ai] {name}: 今の読み取りと同じ形 — {cmp}")
             continue
         it["groups"] = groups
         it["points"] = [p for g in groups for p in g]
-        it["ai"] = {"status": "accepted", "model": model_name, "at": now, "shapes": desc}
+        it["ai"] = {"status": "accepted", "model": model_name, "at": now, "shapes": desc, "issues": issues}
         results.append((name, "accepted", cmp))
         log(f"[ai] {name}: 地図にした — {cmp} / {json.dumps(desc, ensure_ascii=False)[:300]}")
     return results
@@ -385,7 +386,7 @@ def main(argv=None):
     geojson = json.loads((out / "military.geojson").read_text(encoding="utf-8"))
     ids = {n.strip() for n in re.split(r"[,，]", a.ids) if n.strip()} or None
     todo = candidates(state, geojson, ids, a.retry)
-    print(f"[ai] 航行警報 対象 {len(todo)} 件(上限 {a.limit} 件): " + ", ".join(it.get("own_id") or "?" for _, it in todo[:30]))
+    print(f"[ai] 航行警報 対象 {len(todo)} 件(上限 {a.limit} 件): " + ", ".join(it.get("own_id") or "?" for _, it, _ in todo[:30]))
     if a.list:
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a") as f:

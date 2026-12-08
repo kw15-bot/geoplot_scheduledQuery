@@ -308,14 +308,20 @@ def candidates(active, numbers=None, retry=False):
         e = C.e_section(rec.get("icao_text"), rec.get("text"))
         if not e.strip():
             continue
-        if not numbers:
-            feat = C.to_feature(rec, now)
-            props = dict(feat["properties"], raw_text=rec.get("icao_text") or rec.get("text"))
-            issues, _known = K.check_notam(props, [rec["geometry"]] if rec.get("geometry") else [])
-            if not any("になっていない" in i or "描けていない" in i or "線の両側" in i for i in issues):
-                continue
+        if not numbers and not shape_issues(rec, now):
+            continue
         out.append((rid, rec, e))
     return out
+
+
+def shape_issues(rec, now=None):
+    """描画チェック(notam_check)の文のうち、AI が直す対象になるもの(本文に形があるのに描けていない)。
+    2026-12-08: 日次まとめ(daily_summary.py)のために、AI を動かしたときの元のエラーとして rec["ai"]["issues"] にも残す。"""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    feat = C.to_feature(rec, now)
+    props = dict(feat["properties"], raw_text=rec.get("icao_text") or rec.get("text"))
+    issues, _known = K.check_notam(props, [rec["geometry"]] if rec.get("geometry") else [])
+    return [i for i in issues if "になっていない" in i or "描けていない" in i or "線の両側" in i]
 
 
 def _first_ring(g):
@@ -346,6 +352,10 @@ def run(active, reader, idx, limit=8, numbers=None, retry=False, model_name="", 
     for rid, rec, e in candidates(active, numbers, retry)[:limit]:
         num = rec.get("number")
         try:
+            issues = shape_issues(rec)
+        except Exception:  # noqa: BLE001
+            issues = []
+        try:
             answer = ask(reader, prep_text(e), bool(_text_coords(e)))
         except Exception as ex:  # noqa: BLE001
             results.append((num, "error", str(ex)))
@@ -354,7 +364,7 @@ def run(active, reader, idx, limit=8, numbers=None, retry=False, model_name="", 
         try:
             geom, desc = build_from_answer(answer, e, rec, idx)
         except Rejected as ex:
-            rec["ai"] = {"status": "rejected", "reason": str(ex), "model": model_name, "at": now, "answer": answer[:600]}
+            rec["ai"] = {"status": "rejected", "reason": str(ex), "model": model_name, "at": now, "answer": answer[:600], "issues": issues}
             results.append((num, "rejected", str(ex)))
             log(f"[ai] {num}: 使わない — {ex} / 答え {answer[:200]}")
             continue
@@ -363,7 +373,7 @@ def run(active, reader, idx, limit=8, numbers=None, retry=False, model_name="", 
         qc = C.parse_qline_coord(rec.get("coordinates"))
         ring = geom["coordinates"][0] if geom["type"] == "Polygon" else geom["coordinates"][0][0]
         rec["qline_offset_nm"] = round(C.nm_between(C.ring_centroid(ring), qc), 1) if qc else None
-        rec["ai"] = {"status": "accepted", "model": model_name, "at": now, "shapes": desc}
+        rec["ai"] = {"status": "accepted", "model": model_name, "at": now, "shapes": desc, "issues": issues}
         results.append((num, "accepted", json.dumps(desc, ensure_ascii=False)))
         log(f"[ai] {num}: 地図にした — {json.dumps(desc, ensure_ascii=False)}{cmp}")
     return results
