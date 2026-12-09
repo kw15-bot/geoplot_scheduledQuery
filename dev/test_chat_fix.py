@@ -46,6 +46,17 @@ class ChatFix(unittest.TestCase):
         self.assertEqual(F.issues_of("notam", r), [])
         self.assertIsNone(F.propose("notam", "1", REC, {"action": "none"}, "", "x"))
 
+    def test_point_operations(self):
+        p = F.propose("notam", "1", REC, {"action": "remove_points", "area": 1, "indices": [3]}, "3番目を消して", "r")
+        self.assertEqual(p["desc"], ["3番目の点を消す", "多角形 4点"])
+        self.assertEqual(len(p["shapes"][0]["points"]), 4)
+        with self.assertRaises(F.Rejected):
+            F.propose("notam", "1", REC, {"action": "reorder", "order": [1, 2, 3]}, "", "r")           # 全部の点でない
+        with self.assertRaises(F.Rejected):
+            F.propose("notam", "1", REC, {"action": "remove_points", "indices": [9]}, "", "r")          # 無い点
+        with self.assertRaises(F.Rejected):                                                           # 作った座標
+            F.propose("notam", "1", REC, {"action": "move_point", "index": 3, "point": "25-40.00N 121-24.50E"}, "", "r")
+
     def test_rejects_invented(self):
         bad = [{"kind": "polygon", "points": ["25-10.98N 121-22.85E", "25-30.00N 121-24.13E", "25-09.70N 121-27.25E"]}]
         with self.assertRaises(F.Rejected):
