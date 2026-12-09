@@ -878,7 +878,7 @@ WEIBO_PICS_MAX = 9
 WEIBO_PIC_W = 720
 WEIBO_PIC_QUALITY = 70
 WEIBO_PICS_PER_RUN = 15         # 1回の収集で写真を保存する投稿の数(新しい順)
-WEIBO_PICS_KEEP_DAYS = 30
+WEIBO_PICS_KEEP_DAYS = 7          # 2026-12-09: 30→7日(容量を抑える。ユーザー指示)
 WEIBO_PICS_MAX_TRIES = 3
 
 
