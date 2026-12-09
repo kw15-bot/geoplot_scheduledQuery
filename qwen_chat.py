@@ -124,6 +124,7 @@ def main(argv=None):
                     print("[chat] proposal ok")
             except F.Rejected as ex:
                 reply += f"\n\n(この直し方は使えません: {ex})"
+                res["rejected_edit"] = ans.get("edit")          # 確かめ用(暗号化した返事の中だけ)
                 print("[chat] proposal rejected")
         else:
             reply = answer(a.model, messages)
