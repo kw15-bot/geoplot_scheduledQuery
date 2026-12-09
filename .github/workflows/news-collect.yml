@@ -118,6 +118,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add news_out          # news.json.enc と articles/*.enc(記事の写し、v4.4.0)
+          # 2026-12-09: 収集が消した微博の写真(公開から WEIBO_PICS_KEEP_DAYS 日)は、平文が無くなるだけで .enc が残っていたので消す。
+          # news_out は最初に全部平文に戻しているので、平文の無い .enc = 消したもの
+          for f in news_out/weibo_pics/*.json.enc; do
+            if [ -e "$f" ] && [ ! -e "${f%.enc}" ]; then git rm -q "$f"; fi
+          done
           if git diff --staged --quiet; then
             echo "no changes"; exit 0
           fi
