@@ -244,10 +244,12 @@ function preview(before, after){
   const sx = W / (x1 - x0), sy = H / (y1 - y0), s_ = Math.min(sx, sy);
   const ox = (W - (x1 - x0) * s_) / 2, oy = (H - (y1 - y0) * s_) / 2;
   const path = r => r.map((p, k) => (k ? 'L' : 'M') + (ox + (p[0] * kx - x0) * s_).toFixed(1) + ',' + (H - oy - (p[1] - y0) * s_).toFixed(1)).join('');
-  const dots = r => r.length <= 22 ? r.slice(0, -1).map((p, k) => `<circle cx="${(ox + (p[0] * kx - x0) * s_).toFixed(1)}" cy="${(H - oy - (p[1] - y0) * s_).toFixed(1)}" r="2.6" fill="#23804a"/><text x="${(ox + (p[0] * kx - x0) * s_ + 4).toFixed(1)}" y="${(H - oy - (p[1] - y0) * s_ - 4).toFixed(1)}" font-size="10" fill="#23804a">${k + 1}</text>`).join('') : '';
+  const closed = r => r.length > 2 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1];
+  const dots = r => r.length <= 41 ? (closed(r) ? r.slice(0, -1) : r).map((p, k) => `<circle cx="${(ox + (p[0] * kx - x0) * s_).toFixed(1)}" cy="${(H - oy - (p[1] - y0) * s_).toFixed(1)}" r="2.6" fill="#23804a"/><text x="${(ox + (p[0] * kx - x0) * s_ + 4).toFixed(1)}" y="${(H - oy - (p[1] - y0) * s_ - 4).toFixed(1)}" font-size="10" fill="#23804a">${k + 1}</text>`).join('') : '';
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="前と後の図形">`
     + before.map(r => `<path d="${path(r)}" fill="none" stroke="#9aa1a9" stroke-width="1.5" stroke-dasharray="4 3"/>`).join('')
-    + after.map(r => `<path d="${path(r)}Z" fill="rgba(47,158,88,.15)" stroke="#2f9e58" stroke-width="2"/>${dots(r)}`).join('')
+    + after.map(r => (closed(r) ? `<path d="${path(r)}Z" fill="rgba(47,158,88,.15)" stroke="#2f9e58" stroke-width="2"/>`
+        : `<path d="${path(r)}" fill="none" stroke="#2f9e58" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`) + dots(r)).join('')
     + '</svg>';
 }
 function propCard(m, i){

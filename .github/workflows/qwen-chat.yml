@@ -65,7 +65,15 @@ jobs:
       - name: 今日のまとめと警報のデータを用意
         env:
           VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          AIPDS_KEY: ${{ secrets.AIPDS_KEY }}
         run: |
+          # AIP の索引(地点名・航空路)。Qwen に渡し、地点名・航空路の線を座標にするのに使う(無くても会話はできる)
+          if [ -n "$AIPDS_KEY" ] && openssl enc -d -aes-256-cbc -pbkdf2 -pass env:AIPDS_KEY \
+               -in aip/cn_aip_index.json.gz.enc -out "$RUNNER_TEMP/aip_index.json.gz" 2>/dev/null; then
+            echo "AIPDS_INDEX=$RUNNER_TEMP/aip_index.json.gz" >> "$GITHUB_ENV"
+          else
+            echo "AIP index not available"
+          fi
           git fetch -q --depth=1 origin data
           dec() { git show "FETCH_HEAD:$1.enc" > "$RUNNER_TEMP/x.enc" && python -c "import data_crypt,sys,pathlib; pathlib.Path(sys.argv[2]).write_bytes(data_crypt.decrypt_bytes(pathlib.Path(sys.argv[1]).read_bytes(), data_crypt.load_key()))" "$RUNNER_TEMP/x.enc" "$2"; }
           f=$(git ls-tree --name-only FETCH_HEAD notam_out/reports/ | grep -E '/summary_[0-9-]+\.md\.enc$' | sort | tail -1 || true)

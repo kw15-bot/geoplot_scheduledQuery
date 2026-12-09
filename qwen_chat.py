@@ -104,21 +104,25 @@ def main(argv=None):
         messages = build_messages(req, summary_context(a.summary_file) if req.get("summary") else "")
         print(f"[chat] messages {len(messages) - 1}, chars {sum(len(m['content']) for m in messages)}")
         import chat_fix as F
+        import notam_route_segments as RS
+        idx = RS.load_index()          # AIP の索引(AIPDS_INDEX)。地点名・航空路を Qwen に渡す
+        print(f"[chat] aip index {'yes' if idx else 'no'}")
         target = F.find_target(req.get("messages") or [], _load(a.notam_state, key), _load(a.msa_state, key))
+        user_text = "\n".join(str(m.get("content") or "") for m in req.get("messages") or [] if m.get("role") == "user")
         t0 = time.time()
         res = {"req": req_id, "model": Path(a.model).name, "at": at}
         if target:
             kind, tkey, rec = target
             print(f"[chat] target {kind}")
-            raw = answer(a.model, with_target(messages, F.context_for(kind, rec)), schema=F.EDIT_SCHEMA)
+            aip = F.aip_knowledge(kind, rec, user_text, idx)
+            raw = answer(a.model, with_target(messages, F.context_for(kind, rec, aip)), schema=F.EDIT_SCHEMA)
             try:
                 ans = json.loads(raw)
             except ValueError:
                 ans = {"reply": raw, "edit": {"action": "none"}}
             reply = str(ans.get("reply") or "")
-            user_text = "\n".join(str(m.get("content") or "") for m in req.get("messages") or [] if m.get("role") == "user")
             try:
-                prop = F.propose(kind, tkey, rec, ans.get("edit"), user_text, req_id, Path(a.model).name)
+                prop = F.propose(kind, tkey, rec, ans.get("edit"), user_text, req_id, Path(a.model).name, aip=aip, idx=idx)
                 if prop:
                     res["proposal"] = prop
                     print("[chat] proposal ok")
@@ -127,6 +131,11 @@ def main(argv=None):
                 res["rejected_edit"] = ans.get("edit")          # 確かめ用(暗号化した返事の中だけ)
                 print("[chat] proposal rejected")
         else:
+            # 警報の番号が無い会話でも、出てきた航空路・地点名(3文字以上)は AIP の索引から渡す
+            aip = F.aip_knowledge("notam", None, messages[-1]["content"], idx)
+            if aip["lines"]:
+                messages[0] = {"role": "system", "content": messages[0]["content"] + "\n\n参考: AIP(航空路・地点)のデータ\n"
+                               + "\n".join(aip["lines"][:-1])}
             reply = answer(a.model, messages)
         took = round(time.time() - t0)
         print(f"[chat] reply chars {len(reply)}, {took}s")

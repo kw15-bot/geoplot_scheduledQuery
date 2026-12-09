@@ -138,6 +138,10 @@ def current_rings(kind, rec):
             return [g["coordinates"][0]]
         if g.get("type") == "MultiPolygon":
             return [p[0] for p in g["coordinates"]]
+        if g.get("type") == "LineString":           # 航空路の区間(route-segment)など。閉じていない
+            return [g["coordinates"]]
+        if g.get("type") == "MultiLineString":
+            return list(g["coordinates"])
         return []
     import msa_scraper as M
     tmp = {**rec, "military": True}
@@ -160,7 +164,7 @@ def current_points(kind, rec):
                 if p.get("fmt") not in ("CIRCLE", "ARC") and "AI" not in str(p.get("raw") or "")]
     out = []
     for r in current_rings(kind, rec):
-        if len(r) <= 21:
+        if len(r) <= 21 or not _closed(r):
             out += [(p[1], p[0]) for p in r]
     return out
 
@@ -188,8 +192,12 @@ def _uniq(pts):
     return out
 
 
-def context_for(kind, rec):
-    """Qwen に見せる対象の警報の情報。"""
+def _closed(r):
+    return len(r) > 2 and r[0] == r[-1]
+
+
+def context_for(kind, rec, aip=None):
+    """Qwen に見せる対象の警報の情報。aip: aip_knowledge() の結果(AIP の地点と航空路)。"""
     name = rec.get("number") if kind == "notam" else rec.get("own_id")
     lines = [f"対象の警報: {name}({'NOTAM' if kind == 'notam' else '航行警報'})", "本文:", text_of(kind, rec)[:1800]]
     tp = _uniq(parse_points(text_of(kind, rec)))
@@ -201,7 +209,9 @@ def context_for(kind, rec):
         if not rings:
             lines.append("- なし(地図に描けていない)")
         for i, r in enumerate(rings, 1):
-            if len(r) > 21:
+            if not _closed(r):
+                lines.append(f"- 図形{i}: 線 " + " → ".join(f"({j}) {fmt_pt(p[1], p[0])}" for j, p in enumerate(r[:40], 1)))
+            elif len(r) > 21:
                 lines.append(f"- 図形{i}: 円か帯(曲線、{len(r)}点)")
             else:
                 lines.append(f"- 図形{i}: 多角形 " + " → ".join(f"({j}) {fmt_pt(p[1], p[0])}" for j, p in enumerate(r[:-1], 1)))
@@ -216,7 +226,135 @@ def context_for(kind, rec):
                 lines.append(f"- 区域{i}: 多角形 " + " → ".join(f"({j}) {fmt_pt(p['lat'], p['lon'])}" for j, p in enumerate(g, 1)))
     iss = issues_of(kind, rec)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
+    if aip and aip.get("lines"):
+        lines += aip["lines"]
     return "\n".join(lines)
+
+
+# ----------------------------------------------------------------------------- AIP(地点・航空路)
+AIP_NEAR_KM = 600              # 航空路は、警報の近く(この距離まで)の点だけ見せる
+AIP_ROUTE_MAX = 40
+_RTE_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{1,2}\d{1,4})(?![0-9])")
+_NAME_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{2,5})(?![A-Z0-9])")
+_KIND_JA = {"VOR": "VOR", "VORDME": "VOR/DME", "NDB": "NDB", "DME": "DME", "WPT": "ウェイポイント"}
+
+
+def _ref_point(kind, rec):
+    pts = current_points(kind, rec) or parse_points(text_of(kind, rec))
+    if pts:
+        return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+    qc = C.parse_qline_coord(rec.get("coordinates")) if kind == "notam" else None
+    return (qc[1], qc[0]) if qc else None
+
+
+def _km(a, b):
+    return C.nm_between([a[1], a[0]], [b[1], b[0]]) * 1.852
+
+
+def aip_knowledge(kind, rec, user_text, idx):
+    """警報の本文と利用者の言葉に出てくる地点名・航空路を AIP の索引で引く。
+    返す: {"lines": Qwen に見せる文, "names": {名前: [lat, lon]}}。索引が無ければ空。"""
+    if not idx:
+        return {"lines": [], "names": {}}
+    import notam_ai_fix
+    text = text_of(kind, rec) if rec else ""
+    words = (notam_ai_fix._words(text) if rec and kind == "notam" else set()) \
+        | {w for w in _NAME_RE.findall(str(user_text or "").upper()) if rec or len(w) >= 3}
+    ref = _ref_point(kind, rec) if rec else None
+
+    def pick(uids):
+        if not uids:
+            return None
+        return min(uids, key=lambda u: _km(idx.ll(u), ref)) if ref else uids[0]
+
+    names, out = {}, []
+    for w in sorted(words):
+        u = pick(idx.by_name.get(w) or [])
+        if u is None or (ref and _km(idx.ll(u), ref) > 2000):
+            continue
+        names[w] = list(idx.ll(u))
+        out.append(f"{w}({_KIND_JA.get(idx.kinds.get(u, 'WPT'), idx.kinds.get(u))}) {fmt_pt(*idx.ll(u))}")
+    lines = []
+    if out:
+        lines.append("AIP の地点(座標の代わりに名前で答えてよい): " + " / ".join(out[:40]))
+    rtes = sorted({r for r in _RTE_RE.findall(text.upper() + " " + str(user_text or "").upper()) if r in idx.graph})
+    for r in rtes[:4]:
+        import notam_route_segments as RS
+        g = idx.graph[r]
+        chains = _route_chains_uids(g)
+        seq = []
+        for ch in chains:
+            near = [u for u in ch if not ref or _km(idx.ll(u), ref) <= AIP_NEAR_KM]
+            if near:
+                seq.append(near)
+        shown = 0
+        parts = []
+        for ch in seq:
+            items = []
+            for u in ch[:AIP_ROUTE_MAX - shown]:
+                nm = idx.points[u][0]
+                names.setdefault(nm, list(idx.ll(u)))
+                items.append(f"{nm} {fmt_pt(*idx.ll(u))}")
+            shown += len(items)
+            parts.append(" → ".join(items))
+            if shown >= AIP_ROUTE_MAX:
+                break
+        if parts:
+            lines.append(f"航空路 {r}(警報の近くの部分、並び順): " + " / ".join(parts))
+    if lines:
+        lines.append("(航空路の区間の線は {\"kind\":\"route\",\"route\":\"W66\",\"from\":地点名,\"to\":地点名} で答えられる)")
+    return {"lines": lines, "names": names, "routes": rtes}
+
+
+def _route_chains_uids(g):
+    """notam_route_segments._route_chains と同じたどり方で、点の uid の列を返す。"""
+    seen, chains = set(), []
+    ends = [u for u in g if len(g[u]) != 2] or list(g)[:1]
+    for start in ends:
+        for nxt in g[start]:
+            if frozenset((start, nxt)) in seen:
+                continue
+            path, prev, cur = [start], start, nxt
+            seen.add(frozenset((prev, cur)))
+            while True:
+                path.append(cur)
+                if len(g[cur]) != 2:
+                    break
+                nx = [n for n in g[cur] if n != prev][0]
+                if frozenset((cur, nx)) in seen:
+                    path.append(nx)
+                    break
+                seen.add(frozenset((cur, nx)))
+                prev, cur = cur, nx
+            chains.append(path)
+    return chains
+
+
+def expand_routes(shapes, idx, names):
+    """{"kind":"route",...} を、索引で航空路に沿った {"kind":"line","points":[座標の文字列]} に置き換える。
+    置き換えた点は names(使ってよい点)にも足す。"""
+    out = []
+    for s in shapes:
+        if s.get("kind") != "route":
+            out.append(s)
+            continue
+        if not idx:
+            raise Rejected("航空路の索引が無いので、航空路の線は作れない")
+        import notam_route_segments as RS
+        r = str(s.get("route") or "").upper().replace(" ", "")
+        g = idx.graph.get(r)
+        if not g:
+            raise Rejected(f"航空路 {r} が AIP の索引に無い")
+        la, lb = RS._resolve(g, idx, str(s.get("from") or "").upper()), RS._resolve(g, idx, str(s.get("to") or "").upper())
+        if la is None or lb is None:
+            raise Rejected(f"航空路 {r} の上に {s.get('from')} か {s.get('to')} が無い")
+        pts = RS._path(g, idx, la, lb)
+        if not pts:
+            raise Rejected(f"航空路 {r} で {s.get('from')} から {s.get('to')} までつながっていない")
+        for k, p in enumerate(pts):
+            names[f"__route_{r}_{k}"] = [p[0], p[1]]
+        out.append({"kind": "line", "points": [fmt_pt(p[0], p[1]) for p in pts], "route": f"{r} {s.get('from')}-{s.get('to')}"})
+    return out
 
 
 # ----------------------------------------------------------------------------- Qwen の答え → 図形
@@ -233,7 +371,10 @@ EDIT_SCHEMA = {
             "index": {"type": "integer"},
             "point": {"type": "string"},
             "shapes": {"type": "array", "maxItems": 12, "items": {"type": "object", "properties": {
-                "kind": {"type": "string", "enum": ["polygon", "circle", "band", "sector"]},
+                "kind": {"type": "string", "enum": ["polygon", "circle", "band", "sector", "line", "route"]},
+                "route": {"type": "string"},
+                "from": {"type": "string"},
+                "to": {"type": "string"},
                 "points": {"type": "array", "items": {"type": "string"}, "maxItems": 60},
                 "center": {"type": "string"},
                 "radius": {"type": "number"},
@@ -257,7 +398,9 @@ EDIT_RULES = """
   点を動かす {"action":"move_point","area":1,"index":点の番号,"point":新しい座標}
 - 形を作り直すとき(円にする・描けていない警報を描くなど)は {"action":"redraw","shapes":[...]} に直した後の図形全体を書く:
   多角形 {"kind":"polygon","points":[座標,...]}、円 {"kind":"circle","center":座標,"radius":数,"unit":"NM"|"KM"|"M"}、
-  帯 {"kind":"band","points":[座標,...],"each_side":数,"unit":...}、扇形 {"kind":"sector","center":座標,"radius":数,"unit":...,"from_deg":数,"to_deg":数}。
+  帯 {"kind":"band","points":[座標,...],"each_side":数,"unit":...}、扇形 {"kind":"sector","center":座標,"radius":数,"unit":...,"from_deg":数,"to_deg":数}、
+  線 {"kind":"line","points":[座標,...]}、航空路の区間 {"kind":"route","route":"W66","from":地点名,"to":地点名}(線は航空路に沿って作られる)。
+- 「AIP の地点」「航空路」に出てくる地点は、座標の代わりに名前(例 PDO、KILOT)で書いてよい。AIP に無い地点名は使わない。
 - 座標は「本文の座標」「今の図形」「利用者の言葉」に出てくるものだけを、上と同じ書き方(例 30-12.30N 120-30.00E)で写す。作らない。
   「n番目の点」は今の図形の (n) の点のこと。(n) の番号そのものは書かない。
 - 半径・幅・方位の数字は、本文か利用者の言葉に書いてあるものだけ。
@@ -286,7 +429,10 @@ EDIT_EXAMPLES = [
 ]
 
 
-def _match(tok, allowed):
+def _match(tok, allowed, names=None):
+    nm = str(tok or "").strip().upper()
+    if names and nm in names:                     # AIP の地点名
+        return tuple(names[nm])
     pts = parse_points(tok)
     if not pts:
         raise Rejected(f"座標として読めない「{str(tok)[:40]}」")
@@ -311,18 +457,21 @@ def _unit_nm(v, unit):
     return C._to_nm(float(v), str(unit or "NM").upper())
 
 
-def build(kind, rec, shapes, user_text):
-    """図形の案 → (新しいリング, 説明, 当てる関数の材料)。確かめに通らなければ Rejected。"""
+def build(kind, rec, shapes, user_text, names=None):
+    """図形の案 → (新しいリング, 当てる関数の材料)。確かめに通らなければ Rejected。
+    names: AIP の地点(名前 → [lat, lon])。名前でも答えられ、その座標も使ってよい点になる。"""
     if not shapes:
         raise Rejected("図形が無い")
+    names = {k.upper(): v for k, v in (names or {}).items()}
     text = text_of(kind, rec)
-    allowed = _uniq(parse_points(text) + current_points(kind, rec) + parse_points(user_text))
+    allowed = _uniq(parse_points(text) + current_points(kind, rec) + parse_points(user_text)
+                    + [tuple(v) for v in names.values()])
     nums = numbers_in(text) | numbers_in(user_text)
     rings, out = [], []
     for s in shapes:
         k = s.get("kind")
         if k in ("circle", "sector"):
-            c = _match(s.get("center", ""), allowed)
+            c = _match(s.get("center", ""), allowed, names)
             r = _num(s.get("radius"), nums, "半径")
             r_nm = _unit_nm(r, s.get("unit"))
             if not 0 < r_nm <= MAX_RADIUS_NM:
@@ -337,13 +486,20 @@ def build(kind, rec, shapes, user_text):
                 ring = _sector_ring(c, r_nm, a, b)
                 out.append({"kind": "sector", "center": c, "r_nm": r_nm, "from": a, "to": b,
                             "label": f"{fmt_pt(*c)} 方位{a:g}°-{b:g}° 半径{r:g}{s.get('unit') or 'NM'}"})
-        elif k in ("polygon", "band"):
+        elif k in ("polygon", "band", "line"):
             pts = []
             for t in s.get("points") or []:
-                p = _match(t, allowed)
+                p = _match(t, allowed, names)
                 if not pts or p != pts[-1]:
                     pts.append(p)
-            if k == "band":
+            if k == "line":
+                if kind == "navwarn":
+                    raise Rejected("航行警報の線はまだ扱えない")
+                if len(pts) < 2:
+                    raise Rejected("線の点が2つ未満")
+                ring = [[p[1], p[0]] for p in pts]
+                out.append({"kind": "line", "points": pts, "label": ("航空路 " + s["route"]) if s.get("route") else f"線 {len(pts)}点"})
+            elif k == "band":
                 if kind == "navwarn":
                     raise Rejected("航行警報の帯はまだ扱えない")
                 w = _num(s.get("each_side"), nums, "幅")
@@ -366,9 +522,11 @@ def build(kind, rec, shapes, user_text):
         for lon, lat in ring:
             if not (LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LON_RANGE[0] <= lon <= LON_RANGE[1]):
                 raise Rejected("中国周辺の範囲の外に点がある")
-        if ring_area_km2(ring) > NK.AREA_MAX_KM2:
+        if _closed(ring) and ring_area_km2(ring) > NK.AREA_MAX_KM2:
             raise Rejected("面積が大きすぎる")
         rings.append(ring)
+    if len({_closed(r) for r in rings}) > 1:
+        raise Rejected("線と面を1つの NOTAM に混ぜられない")
     return rings, out
 
 
@@ -394,14 +552,21 @@ def apply_to(kind, rec, parts, meta):
                 rings.append(C.circle_ring(p["center"][0], p["center"][1], p["r_nm"]))
             elif p["kind"] == "band":
                 rings.append(C._corridor_ring([[q[1], q[0]] for q in p["points"]], p["w_nm"]))
+            elif p["kind"] == "line":
+                rings.append([[q[1], q[0]] for q in p["points"]])
             else:
                 pts = p["points"]
                 rings.append([[q[1], q[0]] for q in pts] + [[pts[0][1], pts[0][0]]])
-        rec["geometry"] = {"type": "Polygon", "coordinates": [rings[0]]} if len(rings) == 1 else \
-            {"type": "MultiPolygon", "coordinates": [[r] for r in rings]}
+        if all(p["kind"] == "line" for p in parts):
+            rec["geometry"] = {"type": "LineString", "coordinates": rings[0]} if len(rings) == 1 else \
+                {"type": "MultiLineString", "coordinates": rings}
+        else:
+            rec["geometry"] = {"type": "Polygon", "coordinates": [rings[0]]} if len(rings) == 1 else \
+                {"type": "MultiPolygon", "coordinates": [[r] for r in rings]}
         rec["geometry_source"] = "ai-polygon"
         qc = C.parse_qline_coord(rec.get("coordinates"))
-        rec["qline_offset_nm"] = round(C.nm_between(C.ring_centroid(rings[0]), qc), 1) if qc else None
+        mid = C.ring_centroid(rings[0]) if _closed(rings[0]) else rings[0][len(rings[0]) // 2]
+        rec["qline_offset_nm"] = round(C.nm_between(mid, qc), 1) if qc else None
     else:
         import msa_scraper as M
         first = next((p for g in rec.get("groups") or [] for p in g), {})
@@ -436,6 +601,9 @@ def current_shapes(kind, rec):
     out = []
     if kind == "notam":
         for r in current_rings(kind, rec):
+            if not _closed(r):
+                out.append({"kind": "line", "points": [fmt_pt(p[1], p[0]) for p in r]})
+                continue
             if len(r) > 21:
                 return None
             out.append({"kind": "polygon", "points": [fmt_pt(p[1], p[0]) for p in r[:-1]]})
@@ -495,20 +663,23 @@ def edit_to_shapes(kind, rec, edit):
         what = f"{k}番目の点を動かす"
     else:
         raise Rejected(f"知らない直し方 {act}")
-    cur[area - 1] = {"kind": "polygon", "points": pts}
+    cur[area - 1] = {"kind": cur[area - 1]["kind"], "points": pts}
     return cur, (f"図形{area}の" if len(cur) > 1 else "") + what
 
 
-def propose(kind, key, rec, edit, user_text, req, model=""):
-    """Qwen の edit → ページに返す案(前後の図形つき)。直さないなら None。確かめに通らなければ Rejected。"""
+def propose(kind, key, rec, edit, user_text, req, model="", aip=None, idx=None):
+    """Qwen の edit → ページに返す案(前後の図形つき)。直さないなら None。確かめに通らなければ Rejected。
+    aip: aip_knowledge() の結果(地点名を座標に)。idx: 航空路の線(kind=route)を作る索引。"""
     if not edit or edit.get("action") in (None, "none"):
         return None
+    names = dict((aip or {}).get("names") or {})
     shapes, what = edit_to_shapes(kind, rec, edit)
-    rings, parts = build(kind, rec, shapes, user_text)
+    shapes = expand_routes(shapes, idx, names)
+    rings, parts = build(kind, rec, shapes, user_text, names)
     after = {**rec}
     apply_to(kind, after, parts, {})
     return {"kind": kind, "key": key, "id": rec.get("number") if kind == "notam" else rec.get("own_id"),
-            "shapes": shapes, "user_text": user_text[-4000:], "text_hash": text_hash(kind, rec), "req": req, "model": model,
+            "shapes": shapes, "names": names, "user_text": user_text[-4000:], "text_hash": text_hash(kind, rec), "req": req, "model": model,
             "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             "before": [_round_ring(r) for r in current_rings(kind, rec)],
             "after": [_round_ring(r) for r in current_rings(kind, after)],
@@ -552,7 +723,7 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
             raise Rejected("その警報の本文が更新された。もう一度頼んでください")
         if (rec.get("ai") or {}).get("chat_req") == prop["req"]:
             return "この案はもう当ててあります"
-        _rings, parts = build(kind, rec, prop["shapes"], prop["user_text"])
+        _rings, parts = build(kind, rec, prop["shapes"], prop["user_text"], prop.get("names"))
         apply_to(kind, rec, parts, {"model": prop.get("model", ""), "at": now.isoformat(timespec="seconds"),
                                     "chat_req": prop["req"], "shapes": prop["desc"],
                                     "issues": issues_of(kind, rec, now) or ["会話で利用者が指摘"]})
