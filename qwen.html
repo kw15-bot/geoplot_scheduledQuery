@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Qwen との会話</title>
+<!--
+  2026-12-09: 「Qwen との会話」。ビューア(geoplot-mil.html)の緑の点から開く(以前の OSA MAP の切り替えの代わり)。
+  仕組み(費用ゼロ):
+    1. 質問を送ると、これまでの会話ごと VIEWER_KEY で暗号化し(data_crypt.py の v1 の箱)、
+       GitHub Actions の qwen-chat.yml を workflow_dispatch で起動する(入力 box)。
+    2. ランナーの中の Qwen2.5-7B-Instruct が返事を作り(qwen_chat.py)、暗号化して chat ブランチの chat/<req>.json.enc に push。
+    3. このページが GitHub API で読みに行き、復号して表示する。1往復は数分(ランナーの起動・モデルの読み込み・生成)。
+  起動に要るトークン(fine-grained、このリポジトリだけ・Actions の読み書き)は、利用者が自分で作ってここに入れる。
+  端末の localStorage に、パスワードで暗号化して保存する(Claude やリポジトリには渡らない)。会話も同じく暗号化して端末に保存。
+  パスワード: ビューアから開いたときは引き継ぐ(sessionStorage、読んだらすぐ消す)。直接開いたときは入力(保存しない)。
+-->
+<style>
+:root{
+  --bg:#ffffff; --panel:#f7f7f8; --line:#e3e3e6; --line2:#cfcfd4;
+  --text:#1f2328; --dim:#59636e; --faint:#8b949e; --accent:#2f9e58; --accent-dark:#23804a; --red:#c62828;
+  --me:#e9f6ee; --sans:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic UI',sans-serif;
+}
+*{box-sizing:border-box;}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.65;}
+a{color:var(--accent-dark);}
+.top{position:sticky;top:0;z-index:2;background:rgba(255,255,255,.96);border-bottom:1px solid var(--line);
+  padding:10px 16px calc(10px);display:flex;align-items:center;gap:10px;}
+.top .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);flex:none;}
+.top h1{font-size:16px;margin:0;font-weight:600;flex:1;}
+.top button,.top a{font:inherit;font-size:13px;color:var(--dim);background:none;border:1px solid var(--line2);border-radius:999px;padding:3px 10px;text-decoration:none;cursor:pointer;}
+.wrap{max-width:760px;margin:0 auto;padding:0 16px;}
+.card{max-width:420px;margin:12vh auto 0;padding:22px;border:1px solid var(--line);border-radius:12px;background:#fff;}
+.card h2{font-size:16px;margin:0 0 10px;}
+.card p{margin:6px 0;font-size:14px;color:var(--dim);}
+.card ol{margin:6px 0 10px;padding-left:1.3em;font-size:14px;color:var(--dim);}
+.card input{width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line2);border-radius:8px;margin-top:6px;}
+.btn{font:inherit;font-size:15px;cursor:pointer;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;padding:9px 14px;}
+.btn:disabled{opacity:.5;cursor:default;}
+.card .btn{width:100%;margin-top:12px;}
+.msg{min-height:1.4em;margin-top:10px;font-size:13px;color:var(--faint);}
+.err{color:var(--red);}
+#log{padding:16px 0 150px;}
+.empty{color:var(--faint);font-size:14px;padding:30px 4px;text-align:center;}
+.m{display:flex;margin:10px 0;}
+.m .b{max-width:86%;padding:9px 13px;border-radius:14px;overflow-wrap:anywhere;white-space:pre-wrap;}
+.m.user{justify-content:flex-end;}
+.m.user .b{background:var(--me);border-bottom-right-radius:4px;}
+.m.assistant .b{background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px;}
+.m.assistant .who{font-size:11px;color:var(--faint);margin-bottom:2px;}
+.m .b code{background:#eef0f2;padding:0 4px;border-radius:3px;font-size:.92em;}
+.m.error .b{background:#fdecea;color:var(--red);}
+.wait{font-size:13px;color:var(--dim);padding:4px 2px;display:flex;align-items:center;gap:8px;}
+.spin{width:12px;height:12px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:sp 1s linear infinite;}
+@keyframes sp{to{transform:rotate(360deg);}}
+.composer{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.97);border-top:1px solid var(--line);
+  padding:10px 0 calc(10px + env(safe-area-inset-bottom));}
+.composer .row{display:flex;gap:8px;align-items:flex-end;}
+.composer textarea{flex:1;font:inherit;font-size:16px;line-height:1.5;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;resize:none;max-height:40vh;min-height:42px;}
+.composer .opts{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--dim);margin-bottom:6px;flex-wrap:wrap;}
+.composer label{display:flex;align-items:center;gap:5px;}
+.hidden{display:none !important;}
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="dot"></span><h1>Qwen との会話</h1>
+  <button type="button" id="newChat" class="hidden">新しい会話</button>
+  <a href="geoplot-mil.html">地図へ</a>
+</div>
+
+<div class="wrap">
+  <form class="card hidden" id="gate" autocomplete="off">
+    <h2>パスワード</h2>
+    <p>ビューアと同じパスワードを入れてください。</p>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <button class="btn" type="submit">開く</button>
+    <div class="msg" id="gateMsg"></div>
+  </form>
+
+  <form class="card hidden" id="setup" autocomplete="off">
+    <h2>はじめに: GitHub のトークン</h2>
+    <p>Qwen は GitHub Actions の中で動きます。このページから起動するためのトークンを1回だけ作ってください(無料)。</p>
+    <ol>
+      <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">トークンを作る画面</a>を開く</li>
+      <li>Repository access: <b>Only select repositories</b> → <b>geoplot_scheduledQuery</b></li>
+      <li>Permissions → Repository permissions → <b>Actions: Read and write</b>(ほかはそのまま)</li>
+      <li>期限を決めて作成し、表示された文字列をここに貼る</li>
+    </ol>
+    <p>トークンはこの端末の中にだけ、パスワードで暗号化して保存します。</p>
+    <input id="tok" type="password" placeholder="github_pat_…" required>
+    <button class="btn" type="submit">保存</button>
+    <div class="msg" id="setupMsg"></div>
+  </form>
+
+  <div id="chat" class="hidden">
+    <div id="log"></div>
+  </div>
+</div>
+
+<div class="composer hidden" id="composer">
+  <div class="wrap">
+    <div class="opts">
+      <label><input type="checkbox" id="useSummary" checked> 今日のまとめを Qwen に渡す</label>
+      <span>1回の返事に数分かかります</span>
+    </div>
+    <form class="row" id="send">
+      <textarea id="q" rows="1" placeholder="Qwen に話しかける"></textarea>
+      <button class="btn" type="submit" id="sendBtn">送る</button>
+    </form>
+  </div>
+</div>
+
+<script>
+'use strict';
+const REPO = 'kw15-bot/geoplot_scheduledQuery';
+const API = 'https://api.github.com/repos/' + REPO;
+const WORKFLOW = 'qwen-chat.yml';
+const SALT = 'geoplot_scheduledQuery/data-v1', ITER = 300000;   // data_crypt.py と同じ
+const LS_TOK = 'qwenTok', LS_CHAT = 'qwenChat', SS_KEY = 'qwenKey';
+const $ = s => document.querySelector(s);
+const show = (el, on) => el.classList.toggle('hidden', !on);
+
+let key = null, aes = null, token = null;
+let chat = { messages: [], pending: null };
+let pollTimer = null;
+
+// ---- 暗号(data_crypt.py の箱。書くのは v1、読むのは v1・v2)
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64 = buf => { let s = ''; new Uint8Array(buf).forEach(c => s += String.fromCharCode(c)); return btoa(s); };
+const b64bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const gzip = buf => new Response(new Blob([buf]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+const gunzip = buf => new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+async function makeKey(k){
+  const base = await crypto.subtle.importKey('raw', enc.encode(k), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name:'PBKDF2', hash:'SHA-256', salt:enc.encode(SALT), iterations:ITER },
+    base, { name:'AES-GCM', length:256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(text){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, aes, await gzip(enc.encode(text)));
+  return JSON.stringify({ v:1, kdf:'PBKDF2-SHA256', iter:ITER, salt:b64(enc.encode(SALT)), iv:b64(iv), ct:b64(ct) });
+}
+async function open_(boxText){
+  const box = JSON.parse(boxText);
+  if (box.salt !== b64(enc.encode(SALT)) || box.iter !== ITER) throw new Error('形が違う');
+  if (box.v === 2 && Array.isArray(box.chunks)){
+    const parts = [];
+    for (const c of box.chunks){
+      const raw = b64bytes(c);
+      parts.push(await gunzip(await crypto.subtle.decrypt({ name:'AES-GCM', iv:raw.slice(0, 12) }, aes, raw.slice(12))));
+    }
+    return dec.decode(await new Blob(parts).arrayBuffer());
+  }
+  return dec.decode(await gunzip(await crypto.subtle.decrypt({ name:'AES-GCM', iv:b64bytes(box.iv) }, aes, b64bytes(box.ct))));
+}
+
+// ---- 端末への保存(暗号化して localStorage)
+async function saveChat(){ try { localStorage.setItem(LS_CHAT, await seal(JSON.stringify(chat))); } catch(e){} }
+async function loadChat(){
+  try { const s = localStorage.getItem(LS_CHAT); if (s) chat = JSON.parse(await open_(s)); } catch(e){ chat = { messages: [], pending: null }; }
+}
+
+// ---- パスワード
+async function tryKey(k){
+  key = k; aes = await makeKey(k);
+  const res = await fetch('notam_out/meta.json.enc', { cache:'no-store' });
+  if (!res.ok) throw new Error('確かめるためのデータを読めない(HTTP ' + res.status + ')');
+  await open_(await res.text());          // 復号できなければ例外 = パスワード違い
+}
+async function start(){
+  let k = null;
+  try { k = sessionStorage.getItem(SS_KEY); sessionStorage.removeItem(SS_KEY); } catch(e){}
+  if (k){
+    try { await tryKey(k); return afterKey(); } catch(e){ key = aes = null; }
+  }
+  show($('#gate'), true); $('#pw').focus();
+}
+$('#gate').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('#gateMsg').textContent = '確かめています…'; $('#gateMsg').className = 'msg';
+  try { await tryKey($('#pw').value.trim()); $('#pw').value = ''; show($('#gate'), false); afterKey(); }
+  catch(e){ key = aes = null; $('#gateMsg').textContent = 'パスワードが違います'; $('#gateMsg').className = 'msg err'; }
+});
+
+async function afterKey(){
+  try { const s = localStorage.getItem(LS_TOK); if (s) token = await open_(s); } catch(e){ token = null; }
+  if (!token){ show($('#setup'), true); return; }
+  await loadChat();
+  openChat();
+}
+
+// ---- トークン
+$('#setup').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const t = $('#tok').value.trim();
+  $('#setupMsg').textContent = '確かめています…'; $('#setupMsg').className = 'msg';
+  try {
+    const r = await gh('/actions/workflows/' + WORKFLOW, {}, t);
+    if (!r.ok) throw new Error(r.status === 404 ? 'リポジトリかワークフローが見えない(トークンの対象リポジトリを確認)' : 'HTTP ' + r.status);
+    token = t; $('#tok').value = '';
+    localStorage.setItem(LS_TOK, await seal(t));
+    show($('#setup'), false);
+    await loadChat(); openChat();
+  } catch(e){ $('#setupMsg').textContent = 'トークンを使えません: ' + e.message; $('#setupMsg').className = 'msg err'; }
+});
+function gh(path, opt = {}, t = token){
+  return fetch(API + path, { cache:'no-store', ...opt,
+    headers:{ 'Authorization':'Bearer ' + t, 'Accept':'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28', ...(opt.headers || {}) } });
+}
+
+// ---- 会話
+function openChat(){
+  show($('#chat'), true); show($('#composer'), true); show($('#newChat'), true);
+  draw();
+  if (chat.pending) poll();
+}
+function fmt(s){
+  const e = String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+  return e.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+}
+function draw(waitText){
+  const log = $('#log');
+  const html = chat.messages.map(m => m.role === 'assistant'
+    ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">Qwen${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}</div></div>`
+    : `<div class="m user"><div class="b">${fmt(m.content)}</div></div>`).join('');
+  log.innerHTML = (html || '<div class="empty">Qwen(7B)に話しかけてみてください。<br>返事はランナーの起動から数えて数分かかります。</div>')
+    + (chat.pending ? `<div class="wait"><span class="spin"></span><span id="waitText">${fmt(waitText || '送りました…')}</span></div>` : '');
+  $('#sendBtn').disabled = !!chat.pending;
+  window.scrollTo(0, document.body.scrollHeight);
+}
+const pad = n => String(n).padStart(2, '0');
+function newReq(){
+  const d = new Date();
+  const ts = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+  const r = Array.from(crypto.getRandomValues(new Uint8Array(6)), x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join('');
+  return ts + '-' + r;
+}
+$('#q').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; });
+$('#send').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const q = $('#q').value.trim();
+  if (!q || chat.pending) return;
+  const history = chat.messages.filter(m => !m.error).map(m => ({ role:m.role, content:m.content }));
+  history.push({ role:'user', content:q });
+  const req = newReq();
+  chat.messages.push({ role:'user', content:q });
+  chat.pending = { req, at: Date.now() };
+  $('#q').value = ''; $('#q').style.height = 'auto';
+  draw('送っています…'); await saveChat();
+  try {
+    const box = await seal(JSON.stringify({ req, messages: history.slice(-24), summary: $('#useSummary').checked }));
+    const r = await gh('/actions/workflows/' + WORKFLOW + '/dispatches', { method:'POST',
+      headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ref:'main', inputs:{ req, box } }) });
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'トークンが使えない(期限切れ・権限不足)' : 'HTTP ' + r.status);
+    poll();
+  } catch(e){ finish({ error: '送れませんでした: ' + e.message }); }
+});
+$('#newChat').addEventListener('click', async () => {
+  if (chat.pending && !confirm('返事を待っています。待つのをやめて新しい会話にしますか?')) return;
+  clearTimeout(pollTimer);
+  chat = { messages: [], pending: null }; await saveChat(); draw();
+});
+
+async function finish(res){
+  clearTimeout(pollTimer);
+  if (!chat.pending) return;
+  chat.pending = null;
+  chat.messages.push(res.error ? { role:'assistant', content: res.error, error:true } : { role:'assistant', content: res.reply, took: res.took_s });
+  await saveChat(); draw();
+}
+const STEP_TEXT = [['考え中', 'Qwen が考えています…'], ['まとめ', '今日のまとめを用意しています…'], ['モデル', 'Qwen(7B)を読み込んでいます…'], ['返事', '返事を届けています…']];
+async function poll(){
+  clearTimeout(pollTimer);
+  const p = chat.pending; if (!p) return;
+  const sec = Math.round((Date.now() - p.at) / 1000);
+  const el = `(${Math.floor(sec / 60)}:${pad(sec % 60)})`;
+  try {
+    const f = await gh(`/contents/chat/${p.req}.json.enc?ref=chat&t=${Date.now()}`, { headers:{ 'Accept':'application/vnd.github.raw+json' } });
+    if (f.ok){ return finish(JSON.parse(await open_(await f.text()))); }
+    if (f.status === 401) return finish({ error: 'トークンが使えなくなりました(期限切れ?)。「新しい会話」の後、ページを開き直してトークンを入れ直してください。' });
+    let text = 'ランナーの起動を待っています…';
+    const runs = await gh(`/actions/workflows/${WORKFLOW}/runs?per_page=15&event=workflow_dispatch`);
+    if (runs.ok){
+      const run = (await runs.json()).workflow_runs.find(r => r.display_title === 'chat ' + p.req);
+      if (run && run.status === 'completed' && run.conclusion !== 'success'){
+        p.failChecks = (p.failChecks || 0) + 1;
+        if (p.failChecks > 2) return finish({ error: `Qwen の実行が失敗しました(${run.conclusion})。もう一度送ってみてください。` });
+      } else if (run && run.status === 'in_progress'){
+        const jobs = await gh(`/actions/runs/${run.id}/jobs`);
+        if (jobs.ok){
+          const st = ((await jobs.json()).jobs[0] || {}).steps || [];
+          const cur = st.find(s => s.status === 'in_progress');
+          const hit = cur && STEP_TEXT.find(([w]) => cur.name.includes(w));
+          text = hit ? hit[1] : '準備しています…';
+        }
+      }
+    }
+    if (sec > 30 * 60) return finish({ error: '30分たっても返事がありませんでした。もう一度送ってみてください。' });
+    const w = $('#waitText'); if (w) w.textContent = text + ' ' + el;
+  } catch(e){
+    const w = $('#waitText'); if (w) w.textContent = '通信を再試行しています… ' + el;
+  }
+  pollTimer = setTimeout(poll, 6000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && chat.pending) poll(); });
+
+start();
+</script>
+</body>
+</html>

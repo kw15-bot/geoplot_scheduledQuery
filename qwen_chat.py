@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+qwen_chat.py
+============
+
+「Qwen との会話」(qwen.html、2026-12-09)の返事を作る。qwen-chat.yml(GitHub Actions)の中で動く。
+
+ページが会話(これまでのやりとり + 新しい質問)を VIEWER_KEY で暗号化して workflow_dispatch の入力 box に入れて送る
+→ ここで復号し、ランナーの中の Qwen2.5-7B-Instruct(notam_ai_fix.py と同じモデル・費用ゼロ)に答えさせる
+→ 返事を暗号化して OUT(chat/<req>.json.enc)に書く。ワークフローが chat ブランチに push し、ページが読みに来る。
+公開リポジトリなので、会話の平文はログにも入力にも出さない(入力・返事とも暗号化。ログには長さと時間だけ)。
+
+入力(復号後の JSON): {"req": "...", "messages": [{"role": "user"|"assistant", "content": "..."}], "summary": true|false}
+出力(暗号化前の JSON): {"req", "reply", "model", "took_s", "at"} または {"req", "error", "at"}
+
+使い方(ワークフローから):
+  CHAT_BOX=<暗号化した入力> VIEWER_KEY=... python qwen_chat.py --model <gguf> --out chat/<req>.json.enc [--summary-file 今日のまとめ.md]
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+import data_crypt
+
+MAX_MESSAGES = 24             # 古いやりとりは捨てる(入力の長さと考える時間を抑える)
+MAX_CHARS = 12000
+SUMMARY_CHARS = 2500          # 渡す「今日のまとめ」の上限(長いと読むのに時間がかかる)
+
+SYSTEM = """あなたは Qwen。日本語で、簡潔に答えるアシスタントです。
+利用者は、中国周辺の航行警報(中国海事局の航行警告)・NOTAM・報道を地図に表示するビューワ(geoplot)を運用しています。
+毎日、警報が本文どおりに地図に描けているかを点検し、描けていないものは、あなた(Qwen)が本文から図形を読み直して直しています。
+分からないこと・確かめられないことは、推測で答えずに「分からない」と言ってください。座標や数字を作らないでください。"""
+
+
+def summary_context(path):
+    """日次まとめ(daily_summary.py)から、長い本文の行を除いて渡す。"""
+    try:
+        md = Path(path).read_text(encoding="utf-8")
+    except (OSError, TypeError):
+        return ""
+    lines = [ln for ln in md.splitlines() if not ln.startswith("- 本文:") and not ln.startswith("記号:")]
+    return "\n".join(lines)[:SUMMARY_CHARS]
+
+
+def build_messages(req, summary=""):
+    msgs = [m for m in req.get("messages") or [] if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()]
+    msgs = msgs[-MAX_MESSAGES:]
+    while len(msgs) > 1 and sum(len(m["content"]) for m in msgs) > MAX_CHARS:
+        msgs = msgs[1:]
+    if not msgs or msgs[-1]["role"] != "user":
+        raise ValueError("最後のメッセージが質問になっていない")
+    system = SYSTEM
+    if summary:
+        system += "\n\n参考: 今日の日次まとめ(点検のエラーと、あなたが直したかどうか)\n" + summary
+    return [{"role": "system", "content": system}] + [{"role": m["role"], "content": str(m["content"])} for m in msgs]
+
+
+def answer(model_path, messages, threads=4):
+    from llama_cpp import Llama
+    llm = Llama(model_path=str(model_path), n_ctx=16384, n_threads=threads, verbose=False, seed=-1)
+    out = llm.create_chat_completion(messages=messages, temperature=0.6, top_p=0.9, max_tokens=900)
+    return out["choices"][0]["message"]["content"].strip()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--summary-file", default="")
+    a = ap.parse_args(argv)
+    key = data_crypt.load_key()
+    at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    req_id = ""
+    try:
+        req = json.loads(data_crypt.decrypt_bytes(os.environ["CHAT_BOX"].encode("utf-8"), key))
+        req_id = str(req.get("req") or "")
+        messages = build_messages(req, summary_context(a.summary_file) if req.get("summary") else "")
+        print(f"[chat] messages {len(messages) - 1}, chars {sum(len(m['content']) for m in messages)}")
+        t0 = time.time()
+        reply = answer(a.model, messages)
+        took = round(time.time() - t0)
+        print(f"[chat] reply chars {len(reply)}, {took}s")
+        res = {"req": req_id, "reply": reply, "model": Path(a.model).name, "took_s": took, "at": at}
+    except Exception as ex:  # noqa: BLE001
+        # 例外の文に会話の中身が入ることはない(復号・JSON・モデルの失敗)が、念のため型と短い説明だけ
+        msg = f"{type(ex).__name__}: {str(ex)[:200]}"
+        print(f"[chat] error {type(ex).__name__}", file=sys.stderr)
+        res = {"req": req_id, "error": msg, "at": at}
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data_crypt.encrypt_bytes(json.dumps(res, ensure_ascii=False).encode("utf-8"), key))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
