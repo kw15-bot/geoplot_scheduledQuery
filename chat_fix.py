@@ -225,7 +225,13 @@ EDIT_SCHEMA = {
     "properties": {
         "reply": {"type": "string"},
         "edit": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["none", "redraw"]},
+            "action": {"type": "string", "enum": ["none", "remove_points", "reorder", "add_point", "move_point", "redraw"]},
+            "area": {"type": "integer"},
+            "indices": {"type": "array", "items": {"type": "integer"}, "maxItems": 40},
+            "order": {"type": "array", "items": {"type": "integer"}, "maxItems": 60},
+            "after": {"type": "integer"},
+            "index": {"type": "integer"},
+            "point": {"type": "string"},
             "shapes": {"type": "array", "maxItems": 12, "items": {"type": "object", "properties": {
                 "kind": {"type": "string", "enum": ["polygon", "circle", "band", "sector"]},
                 "points": {"type": "array", "items": {"type": "string"}, "maxItems": 60},
@@ -243,9 +249,14 @@ EDIT_SCHEMA = {
 
 EDIT_RULES = """
 いまの会話には、上の「対象の警報」がある。答えは JSON で {"reply": 日本語の返事, "edit": {...}}。
-- 利用者がこの警報の図形を直すように頼んだときだけ edit.action を "redraw" にし、edit.shapes に「直した後の図形全体」を書く
-  (直さない区域も含めて全部)。頼まれていなければ {"action": "none"}。
-- 図形: 多角形 {"kind":"polygon","points":[座標,...]}(並びの順に結ぶ)、円 {"kind":"circle","center":座標,"radius":数,"unit":"NM"|"KM"|"M"}、
+- 利用者がこの警報の図形を直すように頼んだときだけ edit を書く。頼まれていなければ {"action": "none"}。
+- 今の図形の点を直すときは、番号で答える(「n番目の点」は今の図形の (n) の点。area は図形/区域の番号、ふつう 1):
+  点を消す {"action":"remove_points","area":1,"indices":[消す点の番号,...]}
+  順番を変える {"action":"reorder","area":1,"order":[新しい順に並べた点の番号,...]}(全部の点の番号を書く)
+  点を足す {"action":"add_point","area":1,"after":この番号の点の後に,"point":座標}
+  点を動かす {"action":"move_point","area":1,"index":点の番号,"point":新しい座標}
+- 形を作り直すとき(円にする・描けていない警報を描くなど)は {"action":"redraw","shapes":[...]} に直した後の図形全体を書く:
+  多角形 {"kind":"polygon","points":[座標,...]}、円 {"kind":"circle","center":座標,"radius":数,"unit":"NM"|"KM"|"M"}、
   帯 {"kind":"band","points":[座標,...],"each_side":数,"unit":...}、扇形 {"kind":"sector","center":座標,"radius":数,"unit":...,"from_deg":数,"to_deg":数}。
 - 座標は「本文の座標」「今の図形」「利用者の言葉」に出てくるものだけを、上と同じ書き方(例 30-12.30N 120-30.00E)で写す。作らない。
   「n番目の点」は今の図形の (n) の点のこと。(n) の番号そのものは書かない。
@@ -259,8 +270,11 @@ EDIT_EXAMPLES = [
      "点検のエラー: 多角形の辺が交差している",
      "X1000 の形が蝶ネクタイみたいになってる。3番目と4番目の点を入れ替えて",
      {"reply": "3番目と4番目の点を入れ替えて、四角形に描き直す案です。",
-      "edit": {"action": "redraw", "shapes": [{"kind": "polygon", "points": [
-          "30-00.00N 120-00.00E", "30-00.00N 121-00.00E", "31-00.00N 121-00.00E", "31-00.00N 120-00.00E"]}]}}),
+      "edit": {"action": "reorder", "area": 1, "order": [1, 2, 4, 3]}}),
+    ("対象の警報: X2000/26(NOTAM)\n本文:\n...\n今の図形:\n- 図形1: 多角形 (1) 20-00.00N 110-00.00E → (2) 20-30.00N 110-30.00E → "
+     "(3) 20-30.00N 110-31.00E → (4) 20-00.00N 111-00.00E\n点検のエラー: なし",
+     "X2000 の2番目の点は余計だから消して",
+     {"reply": "2番目の点を消す案です。", "edit": {"action": "remove_points", "area": 1, "indices": [2]}}),
     ("対象の警報: 辽航警1/26(航行警報)\n本文:\n在以38-10.00N 121-20.00E为中心、半径5海里的圆形海域内进行实弹射击。\n"
      "本文の座標(この書き方で答える): 38-10.00N 121-20.00E\n今の図形:\n- なし(地図に描けていない)\n点検のエラー: 円・円弧・扇形の記述があるのに、その形で描けていない",
      "辽航警1 は半径5海里の円だよ。直して",
@@ -417,11 +431,79 @@ def apply_to(kind, rec, parts, meta):
     rec["ai"] = {"status": "accepted", "source": "chat", **meta}
 
 
+def current_shapes(kind, rec):
+    """今の図形を shapes(座標は fmt_pt の文字列)で。曲線(円など)があるときは None(点の操作はできない)。"""
+    out = []
+    if kind == "notam":
+        for r in current_rings(kind, rec):
+            if len(r) > 21:
+                return None
+            out.append({"kind": "polygon", "points": [fmt_pt(p[1], p[0]) for p in r[:-1]]})
+    else:
+        for g in rec.get("groups") or []:
+            if any(p.get("fmt") in ("CIRCLE", "ARC", "SECTOR") for p in g):
+                return None
+            out.append({"kind": "polygon", "points": [fmt_pt(p["lat"], p["lon"]) for p in g]})
+    return out
+
+
+def edit_to_shapes(kind, rec, edit):
+    """Qwen の edit(点の操作 or 作り直し) → (直した後の図形全体, 説明)。"""
+    act = edit.get("action")
+    if act == "redraw":
+        return edit.get("shapes") or [], "作り直し"
+    cur = current_shapes(kind, rec)
+    if not cur:
+        raise Rejected("今の図形に円などの曲線があるか、図形が無いので、点の番号では直せない(形ごと伝えてください)")
+    try:
+        area = int(edit.get("area") or 1)
+    except (TypeError, ValueError):
+        area = 1
+    if not 1 <= area <= len(cur):
+        raise Rejected(f"図形{area} は無い")
+    pts = list(cur[area - 1]["points"])
+    n = len(pts)
+
+    def idx(v):
+        try:
+            k = int(v)
+        except (TypeError, ValueError):
+            raise Rejected(f"点の番号がおかしい {v}")
+        if not 1 <= k <= n:
+            raise Rejected(f"{k}番目の点は無い(1〜{n})")
+        return k
+
+    if act == "remove_points":
+        ks = sorted({idx(v) for v in edit.get("indices") or []})
+        if not ks:
+            raise Rejected("消す点が無い")
+        pts = [p for k, p in enumerate(pts, 1) if k not in ks]
+        what = f"{'、'.join(map(str, ks))}番目の点を消す"
+    elif act == "reorder":
+        order = [idx(v) for v in edit.get("order") or []]
+        if sorted(order) != list(range(1, n + 1)):
+            raise Rejected("並べ替えの番号が全部の点になっていない")
+        pts = [pts[k - 1] for k in order]
+        what = "点の順番を " + "→".join(map(str, order)) + " にする"
+    elif act == "add_point":
+        a = 0 if int(edit.get("after") or 0) == 0 else idx(edit.get("after"))
+        pts = pts[:a] + [str(edit.get("point") or "")] + pts[a:]
+        what = f"{a}番目の点の後に点を足す"
+    elif act == "move_point":
+        k = idx(edit.get("index"))
+        pts[k - 1] = str(edit.get("point") or "")
+        what = f"{k}番目の点を動かす"
+    else:
+        raise Rejected(f"知らない直し方 {act}")
+    cur[area - 1] = {"kind": "polygon", "points": pts}
+    return cur, (f"図形{area}の" if len(cur) > 1 else "") + what
+
+
 def propose(kind, key, rec, edit, user_text, req, model=""):
     """Qwen の edit → ページに返す案(前後の図形つき)。直さないなら None。確かめに通らなければ Rejected。"""
-    if not edit or edit.get("action") != "redraw":
+    if not edit or edit.get("action") in (None, "none"):
         return None
-    shapes = edit.get("shapes") or []
+    shapes, what = edit_to_shapes(kind, rec, edit)
     rings, parts = build(kind, rec, shapes, user_text)
     after = {**rec}
     apply_to(kind, after, parts, {})
@@ -430,8 +512,9 @@ def propose(kind, key, rec, edit, user_text, req, model=""):
             "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             "before": [_round_ring(r) for r in current_rings(kind, rec)],
             "after": [_round_ring(r) for r in current_rings(kind, after)],
-            "desc": [p.get("label") or (f"多角形 {len(p['points'])}点" if p["kind"] == "polygon" else f"帯 {len(p['points'])}点")
-                     for p in parts]}
+            "desc": ([what] if what != "作り直し" else []) + [
+                p.get("label") or (f"多角形 {len(p['points'])}点" if p["kind"] == "polygon" else f"帯 {len(p['points'])}点")
+                for p in parts]}
 
 
 def _round_ring(r):
