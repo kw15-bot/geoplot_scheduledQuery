@@ -204,7 +204,7 @@ def context_for(kind, rec):
             if len(r) > 21:
                 lines.append(f"- 図形{i}: 円か帯(曲線、{len(r)}点)")
             else:
-                lines.append(f"- 図形{i}: 多角形 " + " → ".join(fmt_pt(p[1], p[0]) for p in r[:-1]))
+                lines.append(f"- 図形{i}: 多角形 " + " → ".join(f"({j}) {fmt_pt(p[1], p[0])}" for j, p in enumerate(r[:-1], 1)))
     else:
         if not rec.get("groups"):
             lines.append("- なし(地図に描けていない)")
@@ -213,7 +213,7 @@ def context_for(kind, rec):
             if curve:
                 lines.append(f"- 区域{i}: 円・扇形({curve[0].get('raw', '')[:60]})")
             else:
-                lines.append(f"- 区域{i}: 多角形 " + " → ".join(fmt_pt(p["lat"], p["lon"]) for p in g))
+                lines.append(f"- 区域{i}: 多角形 " + " → ".join(f"({j}) {fmt_pt(p['lat'], p['lon'])}" for j, p in enumerate(g, 1)))
     iss = issues_of(kind, rec)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
     return "\n".join(lines)
@@ -248,13 +248,14 @@ EDIT_RULES = """
 - 図形: 多角形 {"kind":"polygon","points":[座標,...]}(並びの順に結ぶ)、円 {"kind":"circle","center":座標,"radius":数,"unit":"NM"|"KM"|"M"}、
   帯 {"kind":"band","points":[座標,...],"each_side":数,"unit":...}、扇形 {"kind":"sector","center":座標,"radius":数,"unit":...,"from_deg":数,"to_deg":数}。
 - 座標は「本文の座標」「今の図形」「利用者の言葉」に出てくるものだけを、上と同じ書き方(例 30-12.30N 120-30.00E)で写す。作らない。
+  「n番目の点」は今の図形の (n) の点のこと。(n) の番号そのものは書かない。
 - 半径・幅・方位の数字は、本文か利用者の言葉に書いてあるものだけ。
 - reply には、何をどう直す案か(または質問への答え)を短く書く。直す案は、利用者が画面で確かめてから公開される。"""
 
 EDIT_EXAMPLES = [
     ("対象の警報: X1000/26(NOTAM)\n本文:\nAREA: N300000E1200000-N300000E1210000-N310000E1200000-N310000E1210000.\n"
      "本文の座標(この書き方で答える): 30-00.00N 120-00.00E / 30-00.00N 121-00.00E / 31-00.00N 120-00.00E / 31-00.00N 121-00.00E\n"
-     "今の図形:\n- 図形1: 多角形 30-00.00N 120-00.00E → 30-00.00N 121-00.00E → 31-00.00N 120-00.00E → 31-00.00N 121-00.00E\n"
+     "今の図形:\n- 図形1: 多角形 (1) 30-00.00N 120-00.00E → (2) 30-00.00N 121-00.00E → (3) 31-00.00N 120-00.00E → (4) 31-00.00N 121-00.00E\n"
      "点検のエラー: 多角形の辺が交差している",
      "X1000 の形が蝶ネクタイみたいになってる。3番目と4番目の点を入れ替えて",
      {"reply": "3番目と4番目の点を入れ替えて、四角形に描き直す案です。",
