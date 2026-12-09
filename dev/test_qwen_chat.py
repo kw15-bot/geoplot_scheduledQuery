@@ -55,6 +55,23 @@ class QwenChat(unittest.TestCase):
         self.assertNotIn("やあ".encode(), raw)
         self.assertEqual((res["req"], res["reply"]), ("20261209000000-abcdef", "やあ"))
 
+    def test_main_with_target_makes_proposal(self):
+        import test_chat_fix as T
+        box = data_crypt.encrypt_bytes(json.dumps({"req": "20261209000000-abcdef", "summary": False, "messages": [
+            {"role": "user", "content": "U2817 の3番目の点を消して"}]}, ensure_ascii=False).encode(), KEY)
+        ans = json.dumps({"reply": "消す案です", "edit": {"action": "redraw", "shapes": T.FIX}}, ensure_ascii=False)
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.dict(os.environ, {"VIEWER_KEY": KEY, "CHAT_BOX": box.decode()}), \
+             mock.patch.object(Q, "answer", return_value=ans) as m:
+            st = Path(d) / "a.json"
+            st.write_text(json.dumps({"1": T.REC}), encoding="utf-8")
+            out = Path(d) / "r.json.enc"
+            Q.main(["--model", "m.gguf", "--out", str(out), "--notam-state", str(st)])
+            res = json.loads(data_crypt.decrypt_bytes(out.read_bytes(), KEY))
+        self.assertIn("schema", m.call_args.kwargs)
+        self.assertEqual(res["reply"], "消す案です")
+        self.assertEqual((res["proposal"]["id"], res["proposal"]["desc"]), ("U2817/26", ["多角形 4点"]))
+
     def test_main_bad_box_writes_error(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"VIEWER_KEY": KEY, "CHAT_BOX": "{}"}):
             out = Path(d) / "r.json.enc"
