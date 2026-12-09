@@ -61,6 +61,16 @@ a{color:var(--accent-dark);}
 .composer textarea{flex:1;font:inherit;font-size:16px;line-height:1.5;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;resize:none;max-height:40vh;min-height:42px;}
 .composer .opts{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--dim);margin-bottom:6px;flex-wrap:wrap;}
 .composer label{display:flex;align-items:center;gap:5px;}
+.prop{margin-top:10px;padding:10px;border:1px solid var(--line2);border-radius:10px;background:#fff;white-space:normal;}
+.prop .t{font-size:13px;font-weight:600;margin-bottom:4px;}
+.prop svg{display:block;width:100%;height:auto;max-height:240px;background:#fbfbfc;border:1px solid var(--line);border-radius:6px;}
+.prop .lg{font-size:12px;color:var(--dim);margin:4px 0;}
+.prop .lg i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 8px;}
+.prop .d{font-size:12.5px;color:var(--dim);margin:4px 0 8px;}
+.prop .acts{display:flex;gap:8px;}
+.prop .acts .btn{font-size:14px;padding:7px 12px;}
+.btn.sub{background:#fff;color:var(--dim);border-color:var(--line2);}
+.prop .st{font-size:12.5px;color:var(--dim);}
 .hidden{display:none !important;}
 </style>
 </head>
@@ -221,12 +231,59 @@ function fmt(s){
   const e = String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
   return e.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 }
+// ---- 直す案(chat_fix.py の proposal): 前の図形(灰色の点線)と直した後(緑)を並べて見せ、押したら公開
+function preview(before, after){
+  const all = [...before, ...after].flat();
+  if (!all.length) return '';
+  const lat0 = all.reduce((a, p) => a + p[1], 0) / all.length, kx = Math.cos(lat0 * Math.PI / 180);
+  const xs = all.map(p => p[0] * kx), ys = all.map(p => p[1]);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const span = Math.max(x1 - x0, y1 - y0, 0.01), padd = span * 0.08;
+  x0 -= padd; y0 -= padd; x1 += padd; y1 += padd;
+  const W = 320, H = Math.max(120, Math.min(240, Math.round(W * (y1 - y0) / (x1 - x0))));
+  const sx = W / (x1 - x0), sy = H / (y1 - y0), s_ = Math.min(sx, sy);
+  const ox = (W - (x1 - x0) * s_) / 2, oy = (H - (y1 - y0) * s_) / 2;
+  const path = r => r.map((p, k) => (k ? 'L' : 'M') + (ox + (p[0] * kx - x0) * s_).toFixed(1) + ',' + (H - oy - (p[1] - y0) * s_).toFixed(1)).join('');
+  const dots = r => r.length <= 22 ? r.slice(0, -1).map((p, k) => `<circle cx="${(ox + (p[0] * kx - x0) * s_).toFixed(1)}" cy="${(H - oy - (p[1] - y0) * s_).toFixed(1)}" r="2.6" fill="#23804a"/><text x="${(ox + (p[0] * kx - x0) * s_ + 4).toFixed(1)}" y="${(H - oy - (p[1] - y0) * s_ - 4).toFixed(1)}" font-size="10" fill="#23804a">${k + 1}</text>`).join('') : '';
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="前と後の図形">`
+    + before.map(r => `<path d="${path(r)}" fill="none" stroke="#9aa1a9" stroke-width="1.5" stroke-dasharray="4 3"/>`).join('')
+    + after.map(r => `<path d="${path(r)}Z" fill="rgba(47,158,88,.15)" stroke="#2f9e58" stroke-width="2"/>${dots(r)}`).join('')
+    + '</svg>';
+}
+function propCard(m, i){
+  const p = m.proposal;
+  const st = m.propState === 'applied' ? '<div class="st">公開を頼みました(結果は下の返事)</div>'
+    : m.propState === 'cancelled' ? '<div class="st">使わないことにしました</div>'
+    : `<div class="acts"><button class="btn" type="button" data-apply="${i}"${chat.pending ? ' disabled' : ''}>直して公開</button><button class="btn sub" type="button" data-cancel="${i}">やめる</button></div>`;
+  return `<div class="prop"><div class="t">直す案: ${fmt(p.id)}(${p.kind === 'notam' ? 'NOTAM' : '航行警報'})</div>${preview(p.before || [], p.after || [])}`
+    + `<div class="lg"><i style="background:#9aa1a9"></i>今の図形<i style="background:#2f9e58"></i>直した後</div>`
+    + `<div class="d">${(p.desc || []).map(fmt).join(' / ')}</div>${st}</div>`;
+}
+$('#log').addEventListener('click', async ev => {
+  const a = ev.target.closest('[data-apply]'), c = ev.target.closest('[data-cancel]');
+  if (c){ chat.messages[+c.dataset.cancel].propState = 'cancelled'; await saveChat(); draw(); return; }
+  if (!a || chat.pending) return;
+  const m = chat.messages[+a.dataset.apply];
+  if (!m || !m.proposal) return;
+  m.propState = 'applied';
+  const req = newReq();
+  chat.pending = { req, at: Date.now(), apply: true };
+  draw('送っています…'); await saveChat();
+  try {
+    const box = await seal(JSON.stringify({ req, apply: m.proposal.req }));
+    const r = await gh('/actions/workflows/' + WORKFLOW + '/dispatches', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ ref:'main', inputs:{ req, box, mode:'apply', target: m.proposal.kind } }) });
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'トークンが使えない(期限切れ・権限不足)' : 'HTTP ' + r.status);
+    poll();
+  } catch(e){ m.propState = null; finish({ error: '送れませんでした: ' + e.message }); }
+});
+
 function draw(waitText){
   const log = $('#log');
-  const html = chat.messages.map(m => m.role === 'assistant'
-    ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">Qwen${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}</div></div>`
+  const html = chat.messages.map((m, i) => m.role === 'assistant'
+    ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">Qwen${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}${m.proposal ? propCard(m, i) : ''}</div></div>`
     : `<div class="m user"><div class="b">${fmt(m.content)}</div></div>`).join('');
-  log.innerHTML = (html || '<div class="empty">Qwen(7B)に話しかけてみてください。<br>返事はランナーの起動から数えて数分かかります。</div>')
+  log.innerHTML = (html || '<div class="empty">Qwen(7B)に話しかけてみてください。返事は数分かかります。<br>警報の番号(例 A1234/26、辽航警480/26)を書いて「ここがおかしい、こう直して」と伝えると、<br>その警報の図形だけを直す案を出します。確かめてから「直して公開」で地図に反映されます。</div>')
     + (chat.pending ? `<div class="wait"><span class="spin"></span><span id="waitText">${fmt(waitText || '送りました…')}</span></div>` : '');
   $('#sendBtn').disabled = !!chat.pending;
   window.scrollTo(0, document.body.scrollHeight);
@@ -243,7 +300,7 @@ $('#send').addEventListener('submit', async ev => {
   ev.preventDefault();
   const q = $('#q').value.trim();
   if (!q || chat.pending) return;
-  const history = chat.messages.filter(m => !m.error).map(m => ({ role:m.role, content:m.content }));
+  const history = chat.messages.filter(m => !m.error && !m.applyResult).map(m => ({ role:m.role, content:m.content }));
   history.push({ role:'user', content:q });
   const req = newReq();
   chat.messages.push({ role:'user', content:q });
@@ -267,11 +324,13 @@ $('#newChat').addEventListener('click', async () => {
 async function finish(res){
   clearTimeout(pollTimer);
   if (!chat.pending) return;
+  chat.lastApply = !!chat.pending.apply;
   chat.pending = null;
-  chat.messages.push(res.error ? { role:'assistant', content: res.error, error:true } : { role:'assistant', content: res.reply, took: res.took_s });
+  chat.messages.push(res.error ? { role:'assistant', content: res.error, error:true }
+    : { role:'assistant', content: res.reply, took: res.took_s, proposal: res.proposal || null, applyResult: !!chat.lastApply });
   await saveChat(); draw();
 }
-const STEP_TEXT = [['考え中', 'Qwen が考えています…'], ['まとめ', '今日のまとめを用意しています…'], ['モデル', 'Qwen(7B)を読み込んでいます…'], ['返事', '返事を届けています…']];
+const STEP_TEXT = [['考え中', 'Qwen が考えています…'], ['まとめ', '今日のまとめを用意しています…'], ['モデル', 'Qwen(7B)を読み込んでいます…'], ['返事', '返事を届けています…'], ['直して公開', '直して、data に書き込んでいます…']];
 async function poll(){
   clearTimeout(pollTimer);
   const p = chat.pending; if (!p) return;

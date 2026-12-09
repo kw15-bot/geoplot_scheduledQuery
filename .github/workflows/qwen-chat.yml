@@ -5,6 +5,8 @@ run-name: chat ${{ inputs.req }}
 # (ユーザーが自分で作ったトークンで workflow_dispatch。トークンは端末の中だけに暗号化して保存)。
 # 会話は VIEWER_KEY で暗号化して入力 box に入れて来る。ランナーの中の Qwen2.5-7B(notam-ai-fix.yml と同じモデル・キャッシュ)で
 # 返事を作り、暗号化して chat ブランチの chat/<req>.json.enc に push する(ページが API で読みに来る)。
+# 会話に警報の番号が出てきたら、その警報の描画を直す案も作る(chat_fix.py。Qwen はプログラムは触らず、1件の図形だけ)。
+# mode=apply: ページで案を確かめて「直して公開」を押したとき。案を data の最新に当てて push し、Pages の公開を起動する。
 # 公開リポジトリなので費用ゼロ。会話の平文は入力・ログ・リポジトリのどこにも出さない。chat ブランチの7日より前の返事は消す。
 on:
   workflow_dispatch:
@@ -15,12 +17,22 @@ on:
       box:
         description: "暗号化した会話(ページが作る)"
         required: true
+      mode:
+        description: "chat: 返事を作る / apply: 直す案を当てて公開"
+        required: false
+        default: "chat"
+      target:
+        description: "apply のとき: notam / navwarn(収集と同時に書き換えないための組分け)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   reply:
+    if: ${{ inputs.mode != 'apply' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -47,51 +59,72 @@ jobs:
 
       - name: モデルを用意
         run: |
-          pip install -q cryptography
+          pip install -q cryptography requests beautifulsoup4
           bash .github/scripts/ai_model.sh
 
-      - name: 今日のまとめを用意
+      - name: 今日のまとめと警報のデータを用意
         env:
           VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
         run: |
           git fetch -q --depth=1 origin data
+          dec() { git show "FETCH_HEAD:$1.enc" > "$RUNNER_TEMP/x.enc" && python -c "import data_crypt,sys,pathlib; pathlib.Path(sys.argv[2]).write_bytes(data_crypt.decrypt_bytes(pathlib.Path(sys.argv[1]).read_bytes(), data_crypt.load_key()))" "$RUNNER_TEMP/x.enc" "$2"; }
           f=$(git ls-tree --name-only FETCH_HEAD notam_out/reports/ | grep -E '/summary_[0-9-]+\.md\.enc$' | sort | tail -1 || true)
-          if [ -n "$f" ]; then
-            git show "FETCH_HEAD:$f" > "$RUNNER_TEMP/summary.md.enc"
-            python -c "import data_crypt,sys,pathlib; p=pathlib.Path(sys.argv[1]); pathlib.Path(sys.argv[2]).write_bytes(data_crypt.decrypt_bytes(p.read_bytes(), data_crypt.load_key()))" "$RUNNER_TEMP/summary.md.enc" "$RUNNER_TEMP/summary.md"
-            echo "summary: $f"
-          fi
+          if [ -n "$f" ]; then dec "${f%.enc}" "$RUNNER_TEMP/summary.md"; fi
+          dec notam_out/state_active.json "$RUNNER_TEMP/notam_state.json"
+          dec msa_out/state.json "$RUNNER_TEMP/msa_state.json"
 
       - name: Qwen が考え中
         env:
           VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
           CHAT_BOX: ${{ inputs.box }}
-        run: python qwen_chat.py --model "$AI_MODEL" --out "$RUNNER_TEMP/reply.json.enc" --summary-file "$RUNNER_TEMP/summary.md"
+        run: |
+          python qwen_chat.py --model "$AI_MODEL" --out "$RUNNER_TEMP/reply.json.enc" --summary-file "$RUNNER_TEMP/summary.md" \
+            --notam-state "$RUNNER_TEMP/notam_state.json" --msa-state "$RUNNER_TEMP/msa_state.json"
+          rm -f "$RUNNER_TEMP"/*_state.json "$RUNNER_TEMP/summary.md"
 
       - name: 返事を届ける
+        run: bash .github/scripts/chat_push.sh
+
+  apply:
+    if: ${{ inputs.mode == 'apply' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 収集・AI の補いと同じ組にして、同じファイルを同時に書き換えない
+    concurrency:
+      group: ${{ inputs.target == 'notam' && 'notam-collect' || 'msa-scrape' }}
+      cancel-in-progress: false
+    steps:
+      - name: 番号を確かめる
+        env:
+          REQ: ${{ inputs.req }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          W="$RUNNER_TEMP/chatbr"
-          if git fetch -q origin chat; then
-            git worktree add -q -B chat "$W" FETCH_HEAD
-          else
-            git worktree add -q --detach "$W" HEAD
-            git -C "$W" switch -q --orphan chat
-          fi
-          cd "$W"
-          mkdir -p chat
-          cp "$RUNNER_TEMP/reply.json.enc" "chat/$REQ.json.enc"
-          # 7日より前の返事は消す(ファイル名の先頭が UTC の日時)
-          old=$(date -u -d '7 days ago' +%Y%m%d)
-          for f in chat/*.json.enc; do
-            n=$(basename "$f"); if [ "${n:0:8}" \< "$old" ]; then git rm -q "$f" 2>/dev/null || rm -f "$f"; fi
-          done
-          git add -A chat
-          git commit -q -m "chat $REQ [skip ci]"
-          for i in 1 2 3 4 5; do
-            git push -q origin HEAD:chat && exit 0
-            git pull -q --rebase origin chat || git rebase --abort 2>/dev/null || true
-            sleep $((i * 3))
-          done
-          exit 1
+          if ! [[ "$REQ" =~ ^[0-9]{14}-[a-z0-9]{6}$ ]]; then echo "bad req"; exit 1; fi
+          echo "REQ=$REQ" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: 直して公開
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          CHAT_BOX: ${{ inputs.box }}
+        run: |
+          pip install -q cryptography requests beautifulsoup4
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin chat data
+          git worktree add -q --detach "$RUNNER_TEMP/data" origin/data
+          python chat_fix.py --worktree "$RUNNER_TEMP/data" --chat-ref origin/chat --out "$RUNNER_TEMP/reply.json.enc" | tee "$RUNNER_TEMP/apply.log"
+          if grep -q "^APPLIED=1" "$RUNNER_TEMP/apply.log"; then echo "APPLIED=1" >> "$GITHUB_ENV"; fi
+
+      - name: 返事を届ける
+        run: bash .github/scripts/chat_push.sh
+
+      - name: Request Pages deploy
+        if: env.APPLIED == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages-deploy.yml -R "$GITHUB_REPOSITORY" --ref main || echo "could not request deploy"

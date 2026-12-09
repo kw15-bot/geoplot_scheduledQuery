@@ -1667,6 +1667,8 @@ def _keep_ai_groups(item, new_groups):
     ai = item.get("ai") or {}
     if ai.get("status") != "accepted":
         return False
+    if ai.get("source") == "chat":
+        return True             # 2026-12-09: 会話で利用者が指示して直した図形(chat_fix.py)は、読み取り直しても残す
     import msa_check  # 循環 import を避けるためここで読む
     tmp = {**item, "groups": new_groups, "military": True}
     tmp.pop("ai", None)

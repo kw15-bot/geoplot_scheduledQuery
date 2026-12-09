@@ -69,6 +69,9 @@ def describe_shapes(shapes):
     """AI が読み取った図形(ai["shapes"])を短い日本語に。"""
     out = []
     for s in shapes or []:
+        if isinstance(s, str):          # 会話での直し(chat_fix.py)は説明の文
+            out.append(s)
+            continue
         k = s.get("kind")
         unit = s.get("unit") or ""
         pts = s.get("points") or []
@@ -142,7 +145,7 @@ def notam_section(out_dir, now):
         t = _at(a)
         if a.get("status") == "accepted" and num not in shown and t and now - t <= RECENT:
             entries.append(_entry(FIXED, num, a.get("issues") or ["(AI 実行前のエラーの記録なし)"],
-                                  f"直した({_when(a)})", describe_shapes(a.get("shapes"))))
+                                  f"直した({'会話の指示で。' if a.get('source') == 'chat' else ''}{_when(a)})", describe_shapes(a.get("shapes"))))
     return entries, known
 
 
@@ -171,7 +174,8 @@ def navwarn_section(out_dir, now):
         if a.get("status") == "accepted" and id(item) not in shown and t and now - t <= RECENT:
             entries.append(_entry(FIXED, item.get("own_id") or item.get("title"),
                                   a.get("issues") or ["(AI 実行前のエラーの記録なし)"],
-                                  f"直した({_when(a)})", describe_shapes(a.get("shapes")), where=item.get("url") or ""))
+                                  f"直した({'会話の指示で。' if a.get('source') == 'chat' else ''}{_when(a)})", describe_shapes(a.get("shapes")),
+                                  where=item.get("url") or ""))
     return entries
 
 

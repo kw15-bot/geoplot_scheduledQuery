@@ -62,11 +62,29 @@ def build_messages(req, summary=""):
     return [{"role": "system", "content": system}] + [{"role": m["role"], "content": str(m["content"])} for m in msgs]
 
 
-def answer(model_path, messages, threads=4):
+def answer(model_path, messages, threads=4, schema=None):
     from llama_cpp import Llama
     llm = Llama(model_path=str(model_path), n_ctx=16384, n_threads=threads, verbose=False, seed=-1)
-    out = llm.create_chat_completion(messages=messages, temperature=0.6, top_p=0.9, max_tokens=900)
+    kw = {"response_format": {"type": "json_object", "schema": schema}, "temperature": 0.2} if schema else {"temperature": 0.6}
+    out = llm.create_chat_completion(messages=messages, top_p=0.9, max_tokens=1800 if schema else 900, **kw)
     return out["choices"][0]["message"]["content"].strip()
+
+
+def with_target(messages, ctx):
+    """対象の警報があるとき: system に警報の情報と直し方の決まりを足し、例を前に置く(JSON で答えさせる)。"""
+    import chat_fix as F
+    sys_msg = {"role": "system", "content": messages[0]["content"] + "\n\n" + ctx + "\n" + F.EDIT_RULES}
+    ex = []
+    for c, q, a in F.EDIT_EXAMPLES:
+        ex += [{"role": "user", "content": "(例)\n" + c + "\n\n" + q}, {"role": "assistant", "content": json.dumps(a, ensure_ascii=False)}]
+    return [sys_msg] + ex + messages[1:]
+
+
+def _load(path, key):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return None
 
 
 def main(argv=None):
@@ -74,6 +92,8 @@ def main(argv=None):
     ap.add_argument("--model", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--summary-file", default="")
+    ap.add_argument("--notam-state", default="", help="notam_out/state_active.json(平文)。警報の番号が出たら直す案を作る")
+    ap.add_argument("--msa-state", default="", help="msa_out/state.json(平文)")
     a = ap.parse_args(argv)
     key = data_crypt.load_key()
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -83,11 +103,33 @@ def main(argv=None):
         req_id = str(req.get("req") or "")
         messages = build_messages(req, summary_context(a.summary_file) if req.get("summary") else "")
         print(f"[chat] messages {len(messages) - 1}, chars {sum(len(m['content']) for m in messages)}")
+        import chat_fix as F
+        target = F.find_target(req.get("messages") or [], _load(a.notam_state, key), _load(a.msa_state, key))
         t0 = time.time()
-        reply = answer(a.model, messages)
+        res = {"req": req_id, "model": Path(a.model).name, "at": at}
+        if target:
+            kind, tkey, rec = target
+            print(f"[chat] target {kind}")
+            raw = answer(a.model, with_target(messages, F.context_for(kind, rec)), schema=F.EDIT_SCHEMA)
+            try:
+                ans = json.loads(raw)
+            except ValueError:
+                ans = {"reply": raw, "edit": {"action": "none"}}
+            reply = str(ans.get("reply") or "")
+            user_text = "\n".join(str(m.get("content") or "") for m in req.get("messages") or [] if m.get("role") == "user")
+            try:
+                prop = F.propose(kind, tkey, rec, ans.get("edit"), user_text, req_id, Path(a.model).name)
+                if prop:
+                    res["proposal"] = prop
+                    print("[chat] proposal ok")
+            except F.Rejected as ex:
+                reply += f"\n\n(この直し方は使えません: {ex})"
+                print("[chat] proposal rejected")
+        else:
+            reply = answer(a.model, messages)
         took = round(time.time() - t0)
         print(f"[chat] reply chars {len(reply)}, {took}s")
-        res = {"req": req_id, "reply": reply, "model": Path(a.model).name, "took_s": took, "at": at}
+        res.update(reply=reply, took_s=took)
     except Exception as ex:  # noqa: BLE001
         # 例外の文に会話の中身が入ることはない(復号・JSON・モデルの失敗)が、念のため型と短い説明だけ
         msg = f"{type(ex).__name__}: {str(ex)[:200]}"
