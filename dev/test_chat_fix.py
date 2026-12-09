@@ -20,7 +20,44 @@ NAV = {"own_id": "粤航警603/26", "title": "粤航警603/26 北部湾 军事�
        "groups": [M._circle_ring_points(21.254667, 109.544667, 6, "円", 0, 10)]}
 
 
+import notam_route_segments as RS  # noqa: E402
+
+IDX = RS.RouteIndex({"points": {"u1": ["KILOT", 31.0, 121.0, "WPT"], "u2": ["ABCDE", 31.2, 121.5, "WPT"],
+                                "u3": ["PDO", 31.4, 122.0, "VORDME"], "u4": ["FARAW", 45.0, 80.0, "WPT"]},
+                     "routes": {"r1": "W66"}, "segments": [["r1", "u1", "u2"], ["r1", "u2", "u3"]]})
+RTE = {"id": "2", "number": "A5000/26", "type": "N", "coordinates": "3112N12130E005",
+       "icao_text": "E) ATS RTE W66 SEGMENT KILOT-PDO CLSD.", "text": "ATS RTE W66 SEGMENT KILOT-PDO CLSD.", "geometry": None}
+
+
 class ChatFix(unittest.TestCase):
+    def test_aip_knowledge_and_route_line(self):
+        aip = F.aip_knowledge("notam", RTE, "W66 の KILOT から PDO までを線にして", IDX)
+        text = "\n".join(aip["lines"])
+        self.assertIn("PDO(VOR/DME)", text)
+        self.assertIn("航空路 W66", text)
+        self.assertIn("KILOT", text)
+        self.assertIn("ABCDE", text)                               # 航空路の途中の点も見せる
+        self.assertNotIn("FARAW", text)
+        self.assertIn("AIP の地点", F.context_for("notam", RTE, aip))
+        p = F.propose("notam", "2", RTE, {"action": "redraw", "shapes": [{"kind": "route", "route": "W66", "from": "KILOT", "to": "PDO"}]},
+                      "W66 の KILOT から PDO までを線にして", "r", aip=aip, idx=IDX)
+        self.assertEqual(p["desc"], ["航空路 W66 KILOT-PDO"])
+        self.assertEqual(len(p["after"][0]), 3)
+        r = copy.deepcopy(RTE)
+        _, parts = F.build("notam", r, p["shapes"], p["user_text"], p["names"])   # 公開のときも同じく通る(索引なし)
+        F.apply_to("notam", r, parts, {})
+        self.assertEqual((r["geometry"]["type"], r["geometry_source"]), ("LineString", "ai-polygon"))
+        # 名前で答えた多角形も使える(座標は AIP の索引から)
+        q = F.propose("notam", "2", RTE, {"action": "redraw", "shapes": [{"kind": "polygon", "points": ["KILOT", "ABCDE", "PDO", "31-00.00N 122-00.00E"]}]},
+                      "KILOT ABCDE PDO と 31-00.00N 122-00.00E を結んで", "r", aip=aip, idx=IDX)
+        self.assertEqual(q["desc"], ["多角形 4点"])
+        with self.assertRaises(F.Rejected):                         # AIP に無い名前
+            F.propose("notam", "2", RTE, {"action": "redraw", "shapes": [{"kind": "polygon", "points": ["KILOT", "ZZZZZ", "PDO"]}]},
+                      "", "r", aip=aip, idx=IDX)
+        with self.assertRaises(F.Rejected):                         # 索引に無い航空路
+            F.propose("notam", "2", RTE, {"action": "redraw", "shapes": [{"kind": "route", "route": "A999", "from": "KILOT", "to": "PDO"}]},
+                      "", "r", aip=aip, idx=IDX)
+        self.assertEqual(F.aip_knowledge("notam", RTE, "", None), {"lines": [], "names": {}})
     def test_find_target(self):
         active, state = {"1": REC}, {"k": NAV}
         self.assertEqual(F.find_target([{"role": "user", "content": "u2817 は?"}], active, state)[1], "1")   # 小文字でもよい
