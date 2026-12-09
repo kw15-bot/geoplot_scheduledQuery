@@ -1,0 +1,97 @@
+name: Qwen chat
+run-name: chat ${{ inputs.req }}
+
+# 2026-12-09: 「Qwen との会話」(qwen.html、ビューワの緑の点から開く)。ページが1回の質問ごとにこれを起動する
+# (ユーザーが自分で作ったトークンで workflow_dispatch。トークンは端末の中だけに暗号化して保存)。
+# 会話は VIEWER_KEY で暗号化して入力 box に入れて来る。ランナーの中の Qwen2.5-7B(notam-ai-fix.yml と同じモデル・キャッシュ)で
+# 返事を作り、暗号化して chat ブランチの chat/<req>.json.enc に push する(ページが API で読みに来る)。
+# 公開リポジトリなので費用ゼロ。会話の平文は入力・ログ・リポジトリのどこにも出さない。chat ブランチの7日より前の返事は消す。
+on:
+  workflow_dispatch:
+    inputs:
+      req:
+        description: "会話の番号(ページが作る。YYYYMMDDhhmmss-xxxxxx)"
+        required: true
+      box:
+        description: "暗号化した会話(ページが作る)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IN_MODEL: 7b
+    steps:
+      - name: 番号を確かめる
+        env:
+          REQ: ${{ inputs.req }}
+        run: |
+          if ! [[ "$REQ" =~ ^[0-9]{14}-[a-z0-9]{6}$ ]]; then echo "bad req"; exit 1; fi
+          echo "REQ=$REQ" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: モデルを用意(キャッシュ)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: qwen2.5-7b-instruct-q4_k_m-v1
+
+      - name: モデルを用意
+        run: |
+          pip install -q cryptography
+          bash .github/scripts/ai_model.sh
+
+      - name: 今日のまとめを用意
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+        run: |
+          git fetch -q --depth=1 origin data
+          f=$(git ls-tree --name-only FETCH_HEAD notam_out/reports/ | grep -E '/summary_[0-9-]+\.md\.enc$' | sort | tail -1 || true)
+          if [ -n "$f" ]; then
+            git show "FETCH_HEAD:$f" > "$RUNNER_TEMP/summary.md.enc"
+            python -c "import data_crypt,sys,pathlib; p=pathlib.Path(sys.argv[1]); pathlib.Path(sys.argv[2]).write_bytes(data_crypt.decrypt_bytes(p.read_bytes(), data_crypt.load_key()))" "$RUNNER_TEMP/summary.md.enc" "$RUNNER_TEMP/summary.md"
+            echo "summary: $f"
+          fi
+
+      - name: Qwen が考え中
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          CHAT_BOX: ${{ inputs.box }}
+        run: python qwen_chat.py --model "$AI_MODEL" --out "$RUNNER_TEMP/reply.json.enc" --summary-file "$RUNNER_TEMP/summary.md"
+
+      - name: 返事を届ける
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          W="$RUNNER_TEMP/chatbr"
+          if git fetch -q origin chat; then
+            git worktree add -q -B chat "$W" FETCH_HEAD
+          else
+            git worktree add -q --detach "$W" HEAD
+            git -C "$W" switch -q --orphan chat
+          fi
+          cd "$W"
+          mkdir -p chat
+          cp "$RUNNER_TEMP/reply.json.enc" "chat/$REQ.json.enc"
+          # 7日より前の返事は消す(ファイル名の先頭が UTC の日時)
+          old=$(date -u -d '7 days ago' +%Y%m%d)
+          for f in chat/*.json.enc; do
+            n=$(basename "$f"); if [ "${n:0:8}" \< "$old" ]; then git rm -q "$f" 2>/dev/null || rm -f "$f"; fi
+          done
+          git add -A chat
+          git commit -q -m "chat $REQ [skip ci]"
+          for i in 1 2 3 4 5; do
+            git push -q origin HEAD:chat && exit 0
+            git pull -q --rebase origin chat || git rebase --abort 2>/dev/null || true
+            sleep $((i * 3))
+          done
+          exit 1
