@@ -931,35 +931,115 @@ def _period_ok(s, nums, months):
     return dt.datetime(y, mo, d, h, mi)
 
 
-_EN_RANGE_RE = re.compile(r"FROM\s+(\d{2})(\d{2})(\d{2})\s*(UTC|Z)?\s+(?:TO|TILL|UNTIL)\s+(\d{2})(\d{2})(\d{2})\s*(UTC|Z)?\s+"
-                          r"(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?(?:\s+(\d{4}))?", re.I)
+_MON_P = r"(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?"
+_TZ_P = r"(UTC|GMT|Z|BEIJING\s+TIME|BJT|LOCAL\s+TIME)?"
+_YR_P = r"(?:\s*,?\s*(\d{4}))?"
+# 毎日: DAILY 0000 TO 0900 UTC 14 TO 16 DEC / 0000-0900 UTC DAILY FROM 14 TO 16 DEC
+_EN_DAILY_RE = re.compile(r"(?:DAILY\s+)?(?:FROM\s+)?(?<!\d)(\d{4})(?!\d)\s*" + _TZ_P + r"\s*(?:TO|TILL|UNTIL|-)\s*(?<!\d)(\d{4})(?!\d)\s*"
+                          + _TZ_P + r"\s+(?:DAILY\s+)?(?:FROM\s+)?(\d{1,2})\s*(?:TO|THRU|THROUGH|-)\s*(\d{1,2})\s+" + _MON_P + _YR_P, re.I)
+# 日時の組: (FROM) 092320UTC (DEC) TO 100021UTC DEC (2026)
+_EN_DTG_RE = re.compile(r"(?:FROM\s+)?(?<!\d)(\d{2})(\d{2})(\d{2})(?!\d)\s*" + _TZ_P + r"\s*(?:" + _MON_P + _YR_P + r")?\s*(?:TO|TILL|UNTIL|-)\s*"
+                        r"(?<!\d)(\d{2})(\d{2})(\d{2})(?!\d)\s*" + _TZ_P + r"\s*" + _MON_P + _YR_P, re.I)
+# 1日の中: (FROM) 0800 TO 1700 (BEIJING TIME|UTC) (ON) 12 DEC (2026)
+_EN_DAY_RE = re.compile(r"(?:FROM\s+)?(?<!\d)(\d{4})(?!\d)\s*" + _TZ_P + r"\s*(?:TO|TILL|UNTIL|-)\s*(?<!\d)(\d{4})(?!\d)\s*" + _TZ_P
+                        + r"\s+(?:ON\s+)?(\d{1,2})\s+" + _MON_P + _YR_P, re.I)
 
 
 def english_validity(text, now=None):
-    """英語版の決まった書き方「FROM 092320UTC TO 100021UTC DEC」(日・時・分)を読む(Qwen に頼らない)。
-    UTC と書いていなければ北京時間とみなす。年が無ければ、今に近い年。"""
+    """英語版の期間の書き方を、Qwen に頼らず読む(2026-12-10)。読めるもの:
+      FROM 092320UTC TO 100021UTC DEC / FROM 092320UTC DEC TO 100021UTC DEC / 300000UTC NOV TO 020000UTC DEC(月をまたぐ)/
+      FROM 0800 TO 1700 BEIJING TIME ON 12 DEC / DAILY 0000 TO 0900 UTC 14 TO 16 DEC(日ごとの期間)。
+    時刻帯: UTC・GMT・Z は UTC、BEIJING TIME・BJT・LOCAL TIME は北京時間。書いていなければ、本文に BEIJING があれば北京時間、
+    UTC があれば UTC、どちらも無ければ北京時間(海事局の地元の時刻)。年が無ければ、今に近い年。"""
     now = now or dt.datetime.now(dt.timezone.utc)
-    out = []
-    for m in _EN_RANGE_RE.finditer(str(text or "")):
-        mon = _MON[m[9].upper()[:3]]
-        utc = bool(m[4] or m[8])
-        off = dt.timedelta(0) if utc else dt.timedelta(hours=8)
-        best = None
-        for y in ([int(m[10])] if m[10] else [now.year - 1, now.year, now.year + 1]):
+    t = str(text or "")
+    u = t.upper()
+    default_utc = not re.search(r"BEIJING|BJT|北京", u) and bool(re.search(r"\bUTC\b|\d{4,6}\s*(?:UTC|Z)\b", u))
+
+    def off(*tzs):
+        z = next((x.upper() for x in tzs if x), None)
+        utc = default_utc if z is None else z in ("UTC", "GMT", "Z")
+        return dt.timedelta(0) if utc else dt.timedelta(hours=8)
+
+    def mk(y, mo, d, hm_h, hm_m):
+        return dt.datetime(y, mo, d, hm_h, hm_m)
+
+    def years(y):
+        return [int(y)] if y else [now.year - 1, now.year, now.year + 1]
+
+    out, used = [], []
+
+    def free(m):
+        return not any(a < m.end() and m.start() < b for a, b in used)
+
+    def add(cands, raw, span):
+        cands = [c for c in cands if c]
+        if not cands:
+            return
+        a, b = min(cands, key=lambda c: abs(c[0] - now))
+        if b <= a or b - a > dt.timedelta(days=366):
+            return
+        out.append((a, b, raw))
+        used.append(span)
+
+    for m in _EN_DAILY_RE.finditer(u):
+        if not free(m):
+            continue
+        o = off(m[2], m[4])
+        mon = _MON[m[7][:3]]
+        d1, d2 = int(m[5]), int(m[6])
+        if not 1 <= d1 <= d2 <= 31:
+            continue
+        for d in range(d1, d2 + 1):
+            cands = []
+            for y in years(m[8]):
+                try:
+                    a = mk(y, mon, d, int(m[1][:2]), int(m[1][2:]))
+                    b = mk(y, mon, d, int(m[3][:2]), int(m[3][2:]))
+                except ValueError:
+                    continue
+                if b <= a:
+                    b += dt.timedelta(days=1)          # 2300 TO 0100 は次の日まで
+                cands.append(((a - o).replace(tzinfo=dt.timezone.utc), (b - o).replace(tzinfo=dt.timezone.utc)))
+            add(cands, f"{m[0].strip()}({d}日)", (m.start(), m.end()))
+    for m in _EN_DTG_RE.finditer(u):
+        if not free(m):
+            continue
+        o = off(m[4], m[10])
+        mon2 = _MON[m[11][:3]]
+        mon1 = _MON[m[5][:3]] if m[5] else mon2
+        cands = []
+        for y in years(m[12] or m[6]):
             try:
-                a = dt.datetime(y, mon, int(m[1]), int(m[2]), int(m[3]))
-                b = dt.datetime(y, mon, int(m[5]), int(m[6]), int(m[7]))
+                b = mk(y, mon2, int(m[7]), int(m[8]), int(m[9]))
+                y1 = int(m[6]) if m[6] else (y - 1 if mon1 > mon2 else y)
+                a = mk(y1, mon1, int(m[1]), int(m[2]), int(m[3]))
+                if not m[5] and a > b:                # 月が1つだけで日が戻る(300000 TO 020000 DEC)→ 始まりは前の月
+                    pm = mon2 - 1 or 12
+                    a = mk(y if mon2 > 1 else y - 1, pm, int(m[1]), int(m[2]), int(m[3]))
             except ValueError:
                 continue
-            if b < a:                   # 月をまたぐ(例 302300 TO 010100 → 次の月)
-                b = (b.replace(day=1) + dt.timedelta(days=32)).replace(day=int(m[5]))
-            a, b = (a - off).replace(tzinfo=dt.timezone.utc), (b - off).replace(tzinfo=dt.timezone.utc)
-            if best is None or abs(a - now) < abs(best[0] - now):
-                best = (a, b)
-        if best:
-            out.append((best[0], best[1], m[0]))
+            cands.append(((a - o).replace(tzinfo=dt.timezone.utc), (b - o).replace(tzinfo=dt.timezone.utc)))
+        add(cands, m[0].strip(), (m.start(), m.end()))
+    for m in _EN_DAY_RE.finditer(u):
+        if not free(m):
+            continue
+        o = off(m[2], m[4])
+        mon = _MON[m[6][:3]]
+        cands = []
+        for y in years(m[7]):
+            try:
+                a = mk(y, mon, int(m[5]), int(m[1][:2]), int(m[1][2:]))
+                b = mk(y, mon, int(m[5]), int(m[3][:2]), int(m[3][2:]))
+            except ValueError:
+                continue
+            if b <= a:
+                b += dt.timedelta(days=1)
+            cands.append(((a - o).replace(tzinfo=dt.timezone.utc), (b - o).replace(tzinfo=dt.timezone.utc)))
+        add(cands, m[0].strip(), (m.start(), m.end()))
     if not out:
         return None
+    out.sort()
     return {"start": min(x[0] for x in out).isoformat(), "end": max(x[1] for x in out).isoformat(),
             "period_count": len(out), "raw": [x[2] for x in out]}
 
