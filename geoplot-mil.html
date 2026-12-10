@@ -533,6 +533,23 @@ select{
   font-family:var(--mono);font-size:10px;color:var(--text-faint);margin-right:10px;
   user-select:all; /* easy to select+copy when reporting a bug */
 }
+/* v5.8.3: スマホ(幅700px以下)はヘッダーを1段のまま詰める(ユーザー指示)。前は題名が1文字ずつ縦に折り返し、
+   タブや版数が右にはみ出していた。題名は折り返さない・文字と余白を小さく */
+@media (max-width:700px){
+  .header{gap:6px;padding:0 8px;}
+  .brand{white-space:nowrap;flex:none;font-size:12px;letter-spacing:.02em;gap:5px;}
+  .brand .dot{width:7px;height:7px;}
+  .mode-tab{font-size:11px;padding:6px 7px;}
+  .mode-tabs-news{margin-left:0;}
+  .app-version{font-size:9px;margin-right:0;}
+  .header .notif-bell{padding-left:2px;padding-right:2px;}
+}
+@media (max-width:340px){ .app-version{display:none;} }   /* 幅320(初代 iPhone SE など)は版数を出さない */
+@media (max-width:380px){
+  .brand{font-size:11px;letter-spacing:0;}
+  .mode-tab{font-size:10.5px;padding:6px 5px;}
+  .header{gap:4px;padding:0 6px;}
+}
 [data-mode-section]{display:none;}
 .app.mode-auto [data-mode-section="auto"]{display:block;}
 .app.mode-manual [data-mode-section="manual"]{display:block;}
@@ -1088,7 +1105,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.8.2';
+const APP_VERSION = 'v5.8.3';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1200,6 +1217,7 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
+// v5.8.3 (2026-12-11): スマホでヘッダーを1段のまま詰めた(題名「警報現況表示」が縦に折り返す・タブがはみ出す問題。ユーザー指示)
 // v5.8.2 (2026-12-11): NOTAM の「原文を開く」の案内文を出さない(ユーザー指示)。番号のコピーだけ残す
 // v5.8.1 (2026-12-11): DINS は「サーバーが見つからない」(廃止)ので NOTAM Search に戻し、押すと番号をコピーして探し方を表示
 // v5.8.0 (2026-12-11): NOTAM の「原文を開く」を、FAA の DINS のその場所の原文一覧 + その NOTAM 番号の所へ飛ぶリンクに(ユーザー指示)
