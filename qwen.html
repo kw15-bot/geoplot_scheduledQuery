@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>Qwen との会話</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!--
   2026-12-09: 「Qwen との会話」。ビューア(geoplot-mil.html)の緑の点から開く(以前の OSA MAP の切り替えの代わり)。
   仕組み(費用ゼロ):
@@ -23,7 +25,7 @@
 :root{
   --bg:#ffffff; --panel:#f7f7f8; --line:#e3e3e6; --line2:#cfcfd4;
   --text:#1f2328; --dim:#59636e; --faint:#8b949e; --accent:#2f9e58; --accent-dark:#23804a; --red:#c62828;
-  --me:#e9f6ee; --sans:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic UI',sans-serif;
+  --me:#e9f6ee; --sans:'游明朝体','Yu Mincho','YuMincho','游明朝','Hiragino Mincho ProN','Noto Serif JP',serif;   /* ビューアと同じ字体(2026-12-10) */
 }
 *{box-sizing:border-box;}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;}
@@ -62,7 +64,6 @@ a{color:var(--accent-dark);}
   padding:10px 0 calc(10px + env(safe-area-inset-bottom));}
 .composer .row{display:flex;gap:8px;align-items:flex-end;}
 .composer textarea{flex:1;font:inherit;font-size:16px;line-height:1.5;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;resize:none;max-height:40vh;min-height:42px;}
-.composer .opts{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--dim);margin-bottom:6px;flex-wrap:wrap;}
 .composer label{display:flex;align-items:center;gap:5px;}
 .prop{margin-top:10px;padding:10px;border:1px solid var(--line2);border-radius:10px;background:#fff;white-space:normal;}
 .prop .t{font-size:13px;font-weight:600;margin-bottom:4px;}
@@ -121,9 +122,6 @@ body.embed .card{margin-top:24px;}
 
 <div class="composer hidden" id="composer">
   <div class="wrap">
-    <div class="opts">
-      <label><input type="checkbox" id="useSummary" checked> 今日のまとめを Qwen に渡す</label>
-    </div>
     <form class="row" id="send">
       <textarea id="q" rows="1" placeholder="Qwen に話しかける"></textarea>
       <button class="btn" type="submit" id="sendBtn">送る</button>
@@ -369,7 +367,7 @@ $('#send').addEventListener('submit', async ev => {
   $('#q').value = ''; $('#q').style.height = 'auto';
   draw('送っています…'); await saveChat();
   try {
-    const box = await seal(JSON.stringify({ req, messages: history.slice(-24), summary: $('#useSummary').checked }));
+    const box = await seal(JSON.stringify({ req, messages: history.slice(-24), summary: false }));
     const r = await gh('/actions/workflows/' + WORKFLOW + '/dispatches', { method:'POST',
       headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ref:'main', inputs:{ req, box } }) });
     if (!r.ok) throw new Error(dispatchError(r.status));
