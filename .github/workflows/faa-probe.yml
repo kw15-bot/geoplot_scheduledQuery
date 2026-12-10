@@ -18,9 +18,10 @@ jobs:
           set +e
           B=https://notams.aim.faa.gov/notamSearch
           mkdir -p p && cd p
-          curl -sL -A "Mozilla/5.0" "$B/" -o index.html; echo "== index $(wc -c < index.html)"
+          curl -sL -A "Mozilla/5.0" "$B/" -o index.html; echo "== index $(wc -c < index.html)"; cat index.html; echo
+          curl -sIL -A "Mozilla/5.0" "$B/nsapp.html" | grep -iE "^(HTTP|location)"
           grep -oiE '(src|href)="[^"]+"' index.html | head -60
-          curl -sL -A "Mozilla/5.0" "$B/nsapp.html" -o nsapp.html; echo "== nsapp $(wc -c < nsapp.html)"
+          curl -sL -A "Mozilla/5.0" "$B/nsapp.html" -o nsapp.html; echo "== nsapp $(wc -c < nsapp.html)"; cat nsapp.html; echo
           grep -oiE '(src|href)="[^"]+\.(js|html)[^"]*"' nsapp.html index.html | sort -u | head -80
           for s in $(grep -ohiE 'src="[^"]+\.js[^"]*"' nsapp.html index.html | sed 's/src="//;s/"$//' | grep -v '^http' | sort -u); do
             u="$B/${s#/notamSearch/}"; f=$(echo "$s" | tr '/?' '__')
