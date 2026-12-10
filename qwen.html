@@ -258,6 +258,22 @@ $('#setup').addEventListener('submit', async ev => {
     await loadChat(); openChat();
   } catch(e){ $('#setupMsg').textContent = 'トークンを使えません: ' + e.message; $('#setupMsg').className = 'msg err'; }
 });
+// 2026-12-10: 送れなかったときの理由を分け、トークンの問題なら保存を消して入れ直しの画面に戻す
+function dispatchError(st){
+  const why = st === 401 ? 'トークンが無効か期限切れです'
+    : (st === 403 || st === 404) ? 'トークンの権限が足りません(Actions: Read and write、対象リポジトリ geoplot_scheduledQuery)'
+    : null;
+  if (!why) return 'HTTP ' + st;
+  setTimeout(() => askToken(why), 0);
+  return why + '。トークンを入れ直してください';
+}
+function askToken(why){
+  token = null;
+  try { localStorage.removeItem(LS_TOK2); localStorage.removeItem(LS_TOK); } catch(e){}
+  show($('#chat'), false); show($('#composer'), false);
+  show($('#setup'), true);
+  $('#setupMsg').textContent = why; $('#setupMsg').className = 'msg err';
+}
 function gh(path, opt = {}, t = token){
   return fetch(API + path, { cache:'no-store', ...opt,
     headers:{ 'Authorization':'Bearer ' + t, 'Accept':'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28', ...(opt.headers || {}) } });
@@ -318,7 +334,7 @@ $('#log').addEventListener('click', async ev => {
     const box = await seal(JSON.stringify({ req, apply: m.proposal.req }));
     const r = await gh('/actions/workflows/' + WORKFLOW + '/dispatches', { method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ ref:'main', inputs:{ req, box, mode:'apply', target: m.proposal.kind } }) });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'トークンが使えない(期限切れ・権限不足)' : 'HTTP ' + r.status);
+    if (!r.ok) throw new Error(dispatchError(r.status));
     poll();
   } catch(e){ m.propState = null; finish({ error: '送れませんでした: ' + e.message }); }
 });
@@ -356,7 +372,7 @@ $('#send').addEventListener('submit', async ev => {
     const box = await seal(JSON.stringify({ req, messages: history.slice(-24), summary: $('#useSummary').checked }));
     const r = await gh('/actions/workflows/' + WORKFLOW + '/dispatches', { method:'POST',
       headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ref:'main', inputs:{ req, box } }) });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'トークンが使えない(期限切れ・権限不足)' : 'HTTP ' + r.status);
+    if (!r.ok) throw new Error(dispatchError(r.status));
     poll();
   } catch(e){ finish({ error: '送れませんでした: ' + e.message }); }
 });
@@ -384,7 +400,7 @@ async function poll(){
   try {
     const f = await gh(`/contents/chat/${p.req}.json.enc?ref=chat&t=${Date.now()}`, { headers:{ 'Accept':'application/vnd.github.raw+json' } });
     if (f.ok){ return finish(JSON.parse(await open_(await f.text()))); }
-    if (f.status === 401) return finish({ error: 'トークンが使えなくなりました(期限切れ?)。「新しい会話」の後、ページを開き直してトークンを入れ直してください。' });
+    if (f.status === 401){ finish({ error: 'トークンが無効か期限切れです。トークンを入れ直してください' }); return askToken('トークンが無効か期限切れです'); }
     let text = 'ランナーの起動を待っています…';
     const runs = await gh(`/actions/workflows/${WORKFLOW}/runs?per_page=15&event=workflow_dispatch`);
     if (runs.ok){
