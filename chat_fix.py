@@ -105,10 +105,12 @@ def find_target(messages, active, state):
     """会話(新しい利用者の発言から順に)に出てくる警報の番号 → ("notam"|"navwarn", key, rec)。無ければ None。"""
     for m in reversed([m for m in messages if m.get("role") == "user"]):
         t = str(m.get("content") or "")
-        for g in NAVWARN_RE.finditer(t):
-            base, yy = _norm_id(g[1]), g[2]
-            hits = [(k, it) for k, it in (state or {}).items() if it.get("own_id")
-                    and _norm_id(it["own_id"]).split("/")[0] == base and (not yy or it["own_id"].endswith("/" + yy))]
+        ids = [(_norm_id(g[1]), g[2]) for g in NAVWARN_RE.finditer(t)]
+        ids += [(f"{_EN_PREFIX[g[1].upper()]}航警{g[2]}", g[3]) for g in _EN_ID_RE.finditer(t)]   # 英語版の番号
+        for base, yy in ids:
+            want = (re.sub(r"\d.*", "", base), int(re.search(r"\d+", base)[0]))
+            hits = [(k, it) for k, it in (state or {}).items() if it.get("own_id") and it.get("military")
+                    and (_int_id(it["own_id"]) or (None, None))[:2] == want and (not yy or it["own_id"].endswith("/" + yy))]
             if hits:
                 k, it = max(hits, key=lambda kv: str(kv[1].get("first_seen") or ""))
                 return "navwarn", k, it
@@ -693,6 +695,231 @@ def _round_ring(r):
     return [[round(x, 4), round(y, 4)] for x, y in r]
 
 
+# ----------------------------------------------------------------------------- 英語版にしか出ない航行警報を足す
+# 2026-12-10(ユーザー指示): 海事局の一覧は 1件の警報を中国語版と英語版の 2つに分けて載せ、収集は中国語版だけを読む
+# (msa_scraper.is_chinese_title)。英語版にしか軍事(MILITARY 等)と書いていない・中国語版が出ていない警報は地図に出ない。
+# 会話に英語版の本文(番号と座標)を貼ると、収集と同じ読み取り(parse_coordinate_groups)で区域を作り、
+# 「追加して公開」で msa_out/state.json に足す。
+#   - 新しい警報: キー "chat-en:<番号>"、manual = {"source": "chat-en", ...}。収集の一覧消失・本文取得の対象にしない
+#     (msa_scraper.run_once)。中国語版が後から軍事として収集されたら、そちらを使ってこれは地図に出さない(build_geojson)。
+#   - 中国語版が収集済みだが軍事と判定されていなかった警報: military=True(military_by="chat")にして区域を足す。
+#     次の収集で中国語の本文から座標が読めたら、そちらを使う(_keep_ai_groups、source="chat-en")。
+# Qwen に任せるのは返事と有効期間の読み取りだけ。有効期間の日・時刻の数字は本文か利用者の言葉にあるものだけを使う。
+_EN_PREFIX = {  # 英語版の番号の頭 → 中国語の番号の頭(収集済みの own_id の頭と同じ)
+    "YUE": "粤", "GUANGDONG": "粤", "QIONG": "琼", "HAINAN": "琼", "MIN": "闽", "FUJIAN": "闽",
+    "ZHE": "浙", "ZHEJIANG": "浙", "HU": "沪", "SHANGHAI": "沪", "LU": "鲁", "SHANDONG": "鲁",
+    "LIAO": "辽", "LIAONING": "辽", "JIN": "津", "TIANJIN": "津", "JI": "冀", "HEBEI": "冀",
+    "SU": "苏", "JIANGSU": "苏", "GUI": "桂", "GUANGXI": "桂", "SHEN": "深", "SHENZHEN": "深",
+    "YUN": "云", "LIANYUNGANG": "云",
+}
+_PREFIX_BUREAU = {"粤": "广东海事局", "琼": "海南海事局", "闽": "福建海事局", "浙": "浙江海事局", "沪": "上海海事局",
+                  "鲁": "山东海事局", "辽": "辽宁海事局", "津": "天津海事局", "冀": "河北海事局", "苏": "江苏海事局",
+                  "桂": "广西海事局", "深": "深圳海事局", "云": "连云港海事局"}
+_EN_ID_RE = re.compile(r"\b(" + "|".join(sorted(_EN_PREFIX, key=len, reverse=True)) + r")\s*(?:HANG\s*JING|NAV(?:IGATION(?:AL)?)?\.?\s*WARNING|NAVWARN)"
+                       r"\s*(?:NO\.?\s*)?(\d{1,4})\s*/\s*(\d{2})\b", re.I)
+_MSA_URL_RE = re.compile(r"https?://(?:www\.)?msa\.gov\.cn/\S+?\.html?(?:\?[^\s<>\"']*)?", re.I)
+ADD_MIN_CHARS = 40
+_MON = {m: i for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], 1)}
+
+
+def _int_id(own_id):
+    m = re.search(r"(\d+)/(\d{2})$", own_id or "")
+    return (re.sub(r"\d.*", "", own_id), int(m[1]), m[2]) if m else None
+
+
+def find_add_candidate(messages, state):
+    """新しい利用者の発言に、収集に無い(または軍事と判定されていない)航行警報の番号と座標があれば
+    {"own_id", "text", "url", "existing_key"}。無ければ None。番号は英語(YUE HANG JING 0461/26 等)でも中国語でもよい。"""
+    users = [m for m in messages if m.get("role") == "user"]
+    if not users:
+        return None
+    t = str(users[-1].get("content") or "")
+    own = None
+    m = NAVWARN_RE.search(t)
+    if m and m[2]:
+        own = _norm_id(m[1]) + "/" + m[2]
+    else:
+        e = _EN_ID_RE.search(t)
+        if e:
+            own = f"{_EN_PREFIX[e[1].upper()]}航警{e[2]}/{e[3]}"
+    if not own:
+        return None
+    want = _int_id(own)
+    hits = [(k, it) for k, it in (state or {}).items() if _int_id(it.get("own_id")) == want]
+    if any(it.get("military") for _k, it in hits):
+        return None                     # 収集済み(軍事) → ふつうの直し(find_target)
+    url = (_MSA_URL_RE.search(t) or [None])[0]
+    if len(t) < ADD_MIN_CHARS and not url:
+        return None
+    existing = max(hits, key=lambda kv: str(kv[1].get("first_seen") or ""))[0] if hits else None
+    # 本文として残すのは警報の文だけ(利用者の日本語の頼み=かなのある行と URL は除く)
+    body = "\n".join(ln for ln in _MSA_URL_RE.sub("", t).splitlines() if not re.search(r"[ぁ-んァ-ヶ]", ln)).strip()
+    return {"own_id": own, "text": body or t, "url": url, "existing_key": existing}
+
+
+def fetch_msa_text(url):
+    """海事局の記事 URL から本文(収集と同じ取り方)。取れなければ ""。Actions の中でだけ使う。"""
+    try:
+        import requests
+        import msa_scraper as M
+        s = requests.Session()
+        M.warm_up_session(s)
+        html = M.fetch(s, url, retries=2, delay=1.0, timeout=20)
+        return M.extract_article_body(html) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+ADD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reply": {"type": "string"},
+        "activity": {"type": "string"},
+        "periods": {"type": "array", "maxItems": 8, "items": {"type": "object", "properties": {
+            "start": {"type": "string"}, "end": {"type": "string"}}, "required": ["start", "end"]}},
+        "timezone": {"type": "string", "enum": ["UTC", "BEIJING", "UNKNOWN"]},
+    },
+    "required": ["reply", "activity", "periods", "timezone"],
+}
+
+ADD_RULES = """
+いまの会話には、収集していない航行警報(英語版など)の本文がある。利用者はこれを地図に足したい。答えは JSON で:
+{"reply": 日本語の返事, "activity": 中国語の短い活動名(例 军事演习、实弹射击、军事活动), "periods": [{"start":"YYYY-MM-DD HH:MM","end":"YYYY-MM-DD HH:MM"}], "timezone": "UTC"|"BEIJING"|"UNKNOWN"}
+- periods は本文に書いてある有効期間(日ごとに分かれていれば日ごと)。時刻の書いていない日は 00:00〜23:59。年が無ければ今年。
+  本文に期間が無ければ []。日・時刻の数字は本文に書いてあるものだけ。作らない。
+- timezone は本文の時刻が UTC か北京時間(BEIJING TIME、UTC+8)か。書いていなければ "UNKNOWN"。
+- reply には、どんな警報か(活動・場所・期間)を短くまとめ、「確かめてから『追加して公開』を押してください」と添える。"""
+
+
+def _period_ok(s, nums, months):
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})", str(s or "").strip())
+    if not m:
+        raise Rejected(f"期間の書き方がおかしい「{str(s)[:30]}」")
+    y, mo, d, h, mi = map(int, m.groups())
+    if d not in nums:
+        raise Rejected(f"本文に無い日付 {d}日")
+    if mo not in months and mo not in nums:
+        raise Rejected(f"本文に無い月 {mo}月")
+    if (h, mi) not in ((0, 0), (23, 59)) and not (h in nums or h * 100 + mi in nums):
+        raise Rejected(f"本文に無い時刻 {h:02d}:{mi:02d}")
+    return dt.datetime(y, mo, d, h, mi)
+
+
+def validity_from(text, user_text, ans, now=None):
+    """有効期間: まず収集と同じ読み取り(中国語の本文ならこれで読める)、読めなければ Qwen の periods を本文の数字で確かめて使う。"""
+    import msa_scraper as M
+    v = M.summarize_validity(text)
+    if v:
+        return {"start": v["start"].isoformat(), "end": v["end"].isoformat(), "period_count": len(v["periods"]),
+                "raw": [p["raw"] for p in v["periods"]]}
+    periods = (ans or {}).get("periods") or []
+    if not periods:
+        return None
+    src = f"{text}\n{user_text}"
+    nums = {int(x) for x in re.findall(r"(?<!\d)(\d{1,4})(?!\d)", src)}
+    nums |= {int(x[:2]) for x in re.findall(r"(?<!\d)(\d{4})(?!\d)", src)}
+    months = {_MON[x.upper()[:3]] for x in re.findall(r"\b(JAN|FEB|MAR|APR|MAY|JUNE?|JULY?|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*\b", src, re.I)}
+    months |= {int(x) for x in re.findall(r"(\d{1,2})\s*月", src)}
+    tz = (ans or {}).get("timezone")
+    off = dt.timedelta(hours=8) if tz == "BEIJING" or (tz != "UTC" and re.search(r"BEIJING|北京", src, re.I)) else dt.timedelta(0)
+    out = []
+    for p in periods:
+        a, b = _period_ok(p.get("start"), nums, months), _period_ok(p.get("end"), nums, months)
+        if b <= a or b - a > dt.timedelta(days=366):
+            raise Rejected("有効期間の終わりが始まりより前、または長すぎる")
+        out.append(((a - off).replace(tzinfo=dt.timezone.utc), (b - off).replace(tzinfo=dt.timezone.utc), p))
+    tzj = "北京時間" if off else "UTC"
+    return {"start": min(x[0] for x in out).isoformat(), "end": max(x[1] for x in out).isoformat(), "period_count": len(out),
+            "raw": [f"{p['start']}〜{p['end']}({tzj}、会話で読み取り)" for _a, _b, p in out]}
+
+
+def build_add_item(cand, validity, activity, now, req, model=""):
+    """足す警報(state の 1件)を作る。区域は収集と同じ読み取り。読めなければ Rejected。"""
+    import msa_scraper as M
+    text = cand["text"]
+    groups = M.parse_coordinate_groups(text)
+    if not groups:
+        raise Rejected("本文から座標が読めない(座標の書いてある本文を貼ってください)")
+    for g in groups:
+        for p in g:
+            if not (LAT_RANGE[0] <= p["lat"] <= LAT_RANGE[1] and LON_RANGE[0] <= p["lon"] <= LON_RANGE[1]):
+                raise Rejected(f"中国周辺の外の座標 {fmt_pt(p['lat'], p['lon'])}")
+    gv = M.assign_group_validities(text, groups)
+    act = re.sub(r"[^一-鿿]", "", str(activity or ""))[:12] or "军事活动"
+    own = cand["own_id"]
+    pre = re.sub(r"航警.*", "", own)
+    bj = dt.timezone(dt.timedelta(hours=8))
+    item = {
+        "title": f"{act}(英文版)—{own}", "url": cand.get("url") or "", "date": now.astimezone(bj).strftime("%Y-%m-%d"),
+        "bureau": _PREFIX_BUREAU.get(pre, ""), "military": True, "own_id": own, "cancels": [], "revoked": False,
+        "groups": groups, "points": [p for g in groups for p in g], "raw_text": text, "validity": validity,
+        "detail_fetched": True, "detail_fail_count": 0, "detail_gave_up": False,
+        "extraction_version": M.DETAIL_EXTRACTION_VERSION, "first_seen": now.isoformat(timespec="seconds"),
+        "manual": {"source": "chat-en", "chat_req": req, "model": model, "at": now.isoformat(timespec="seconds")},
+    }
+    if any(gv):
+        item["group_validity"] = gv
+    return item
+
+
+def merge_add(state, prop, now):
+    """案(kind=navwarn_add)を state に当てる。(key, 説明)。"""
+    want = _int_id(prop["id"])
+    for k, it in state.items():
+        if _int_id(it.get("own_id")) == want and it.get("military") and not (it.get("manual") or {}).get("source") == "chat-en" \
+                and (it.get("military_by") != "chat"):
+            raise Rejected(f"{prop['id']} は中国語版が軍事として収集済み(そちらが地図に出ます)")
+    item = build_add_item(prop["cand"], prop["validity"], prop["activity"], now, prop["req"], prop.get("model", ""))
+    meta = {"status": "accepted", "source": "chat-en", "model": prop.get("model", ""), "at": now.isoformat(timespec="seconds"),
+            "chat_req": prop["req"], "shapes": prop["desc"], "issues": ["英語版にしか出ていない(収集の対象外)"]}
+    ek = prop["cand"].get("existing_key")
+    if ek and ek in state:
+        it = state[ek]
+        if (it.get("ai") or {}).get("chat_req") == prop["req"]:
+            return ek, None
+        it.update(military=True, military_by="chat", groups=item["groups"], points=item["points"])
+        if not it.get("raw_text"):
+            it["raw_text"] = item["raw_text"]
+        if not it.get("validity") and item["validity"]:
+            it["validity"] = item["validity"]
+        if item.get("group_validity"):
+            it["group_validity"] = item["group_validity"]
+        it["ai"] = meta
+        return ek, f"{prop['id']} を軍事の警報として地図に出しました"
+    key = "chat-en:" + prop["id"]
+    if (state.get(key, {}).get("manual") or {}).get("chat_req") == prop["req"]:
+        return key, None
+    item["ai"] = meta
+    state[key] = item
+    return key, f"{prop['id']} を英語版から追加しました"
+
+
+def propose_add(cand, ans, user_text, req, model="", now=None):
+    """足す案(ページに返す)。"""
+    import msa_scraper as M
+    now = now or dt.datetime.now(dt.timezone.utc)
+    validity = validity_from(cand["text"], user_text, ans, now)
+    item = build_add_item(cand, validity, (ans or {}).get("activity"), now, req, model)
+    feats = M.build_geojson({"k": item})["features"]
+    after = []
+    for f in feats:
+        g = f.get("geometry") or {}
+        if g.get("type") == "Polygon":
+            after.append(g["coordinates"][0])
+        elif g.get("type") == "LineString":
+            after.append(g["coordinates"])
+        elif g.get("type") == "Point":
+            after.append([g["coordinates"]])
+    v = validity or {}
+    desc = [f"区域 {len(item['groups'])}つ(" + "・".join(f"{len(g)}点" for g in item["groups"]) + ")",
+            ("有効 " + v["start"][:16].replace("T", " ") + "〜" + v["end"][:16].replace("T", " ") + " UTC") if v else "有効期間は読み取れず",
+            "中国語版の未判定分を軍事にする" if cand.get("existing_key") else "英語版から新しく追加"]
+    return {"kind": "navwarn_add", "key": cand.get("existing_key") or "chat-en:" + cand["own_id"], "id": cand["own_id"],
+            "cand": {k: cand[k] for k in ("own_id", "text", "url", "existing_key")}, "validity": validity,
+            "activity": item["title"].split("(")[0], "req": req, "model": model,
+            "at": now.isoformat(timespec="seconds"), "before": [], "after": [_round_ring(r) for r in after], "desc": desc}
+
+
 # ----------------------------------------------------------------------------- data ブランチに当てる
 FILES = {"notam": ("notam_out/state_active.json", "notam_out/notam_cn.geojson"),
          "navwarn": ("msa_out/state.json", "msa_out/military.geojson")}
@@ -709,7 +936,8 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
     at = dt.datetime.fromisoformat(prop["at"])
     if now - at > PROPOSAL_TTL:
         raise Rejected("案が古い(48時間より前)。もう一度頼んでください")
-    kind = prop["kind"]
+    adding = prop["kind"] == "navwarn_add"
+    kind = "navwarn" if adding else prop["kind"]
     w = Path(worktree)
     st_path, gj_path = FILES[kind]
     for attempt in range(6):
@@ -717,17 +945,22 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
             _git(w, "fetch", "-q", "origin", "data")
             _git(w, "reset", "-q", "--hard", "FETCH_HEAD")
         state = json.loads(data_crypt.decrypt_bytes((w / (st_path + ".enc")).read_bytes(), key))
-        rec = state.get(prop["key"])
-        if rec is None:
-            raise Rejected("その警報が今のデータに無い(終わった・取り消された可能性)")
-        if text_hash(kind, rec) != prop["text_hash"]:
-            raise Rejected("その警報の本文が更新された。もう一度頼んでください")
-        if (rec.get("ai") or {}).get("chat_req") == prop["req"]:
-            return "この案はもう当ててあります"
-        _rings, parts = build(kind, rec, prop["shapes"], prop["user_text"], prop.get("names"))
-        apply_to(kind, rec, parts, {"model": prop.get("model", ""), "at": now.isoformat(timespec="seconds"),
-                                    "chat_req": prop["req"], "shapes": prop["desc"],
-                                    "issues": issues_of(kind, rec, now) or ["会話で利用者が指摘"]})
+        if adding:
+            _k, done = merge_add(state, prop, now)
+            if done is None:
+                return "この案はもう当ててあります"
+        else:
+            rec = state.get(prop["key"])
+            if rec is None:
+                raise Rejected("その警報が今のデータに無い(終わった・取り消された可能性)")
+            if text_hash(kind, rec) != prop["text_hash"]:
+                raise Rejected("その警報の本文が更新された。もう一度頼んでください")
+            if (rec.get("ai") or {}).get("chat_req") == prop["req"]:
+                return "この案はもう当ててあります"
+            _rings, parts = build(kind, rec, prop["shapes"], prop["user_text"], prop.get("names"))
+            apply_to(kind, rec, parts, {"model": prop.get("model", ""), "at": now.isoformat(timespec="seconds"),
+                                        "chat_req": prop["req"], "shapes": prop["desc"],
+                                        "issues": issues_of(kind, rec, now) or ["会話で利用者が指摘"]})
         if kind == "notam":
             import notam_commit_state as NCS
             st_text = json.dumps(state, ensure_ascii=False, sort_keys=True, indent=1, separators=(",", ": ")) + "\n"
@@ -742,13 +975,14 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
             gj_text = json.dumps(M.build_geojson(state), ensure_ascii=False, indent=2)
         (w / (st_path + ".enc")).write_bytes(data_crypt.encrypt_bytes(st_text.encode("utf-8"), key))
         (w / (gj_path + ".enc")).write_bytes(data_crypt.encrypt_bytes(gj_text.encode("utf-8"), key))
+        verb = "追加" if adding else "直"
         if not push:
-            return f"{prop['id']} を直しました"
+            return f"{prop['id']} を{verb}しました"
         _git(w, "add", st_path + ".enc", gj_path + ".enc")
-        _git(w, "commit", "-q", "-m", f"Chat fix {prop['id']} ({apply_req}) [skip ci]")
+        _git(w, "commit", "-q", "-m", f"Chat {'add' if adding else 'fix'} {prop['id']} ({apply_req}) [skip ci]")
         r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
         if r.returncode == 0:
-            return f"{prop['id']} を直して公開しました(地図に出るまで最大10分ほど)"
+            return f"{prop['id']} を{verb}して公開しました(地図に出るまで最大10分ほど)"
         log(f"[apply] push に失敗、やり直し {attempt + 1}")
     raise Rejected("data ブランチへの書き込みが混み合って失敗した。もう一度押してください")
 

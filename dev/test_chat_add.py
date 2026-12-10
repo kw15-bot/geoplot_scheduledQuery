@@ -1,0 +1,119 @@
+"""英語版にしか出ていない航行警報を会話で足す(chat_fix.find_add_candidate / propose_add / merge_add)。"""
+import datetime as dt
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import chat_fix as F  # noqa: E402
+import msa_scraper as M  # noqa: E402
+
+EN = ("YUE HANG JING 0461/26. MILITARY EXERCISES. FROM 0800 TO 1700 BEIJING TIME ON 12 DEC 2026, "
+      "MILITARY EXERCISES WILL BE HELD IN THE AREA BOUNDED BY 21-47.00N 113-38.00E, 21-47.00N 113-41.00E, "
+      "21-44.00N 113-41.00E, 21-44.00N 113-38.00E. ENTERING PROHIBITED.")
+NOW = dt.datetime(2026, 12, 10, 3, 0, tzinfo=dt.timezone.utc)
+ANS = {"reply": "演習です", "activity": "军事演习", "periods": [{"start": "2026-12-12 08:00", "end": "2026-12-12 17:00"}],
+       "timezone": "BEIJING"}
+
+
+def msgs(t):
+    return [{"role": "user", "content": t}]
+
+
+class ChatAddTest(unittest.TestCase):
+    def test_candidate(self):
+        c = F.find_add_candidate(msgs("英語版にしか出てないから追加して\n" + EN), {})
+        self.assertEqual(c["own_id"], "粤航警0461/26")
+        self.assertNotIn("追加", c["text"])
+        self.assertIsNone(c["existing_key"])
+        # 収集済み(軍事)ならふつうの直し
+        st = {"u": {"own_id": "粤航警461/26", "military": True}}
+        self.assertIsNone(F.find_add_candidate(msgs(EN), st))
+        # 収集済みだが軍事と判定されていない → その項目を軍事にする
+        st = {"u": {"own_id": "粤航警461/26", "military": False, "title": "航行警告—粤航警461/26"}}
+        self.assertEqual(F.find_add_candidate(msgs(EN), st)["existing_key"], "u")
+        self.assertIsNone(F.find_add_candidate(msgs("粤航警461/26 って何？"), {}))
+
+    def test_validity_checked(self):
+        c = F.find_add_candidate(msgs(EN), {})
+        v = F.validity_from(c["text"], EN, ANS, NOW)
+        self.assertEqual(v["start"], "2026-12-12T00:00:00+00:00")
+        self.assertEqual(v["end"], "2026-12-12T09:00:00+00:00")
+        with self.assertRaises(F.Rejected):          # 本文に無い日
+            F.validity_from(c["text"], EN, {**ANS, "periods": [{"start": "2026-12-13 08:00", "end": "2026-12-13 17:00"}]}, NOW)
+
+    def test_propose_and_merge_new(self):
+        c = F.find_add_candidate(msgs(EN), {})
+        prop = F.propose_add(c, ANS, EN, "20261210030000-abcdef", "m", NOW)
+        self.assertEqual(prop["kind"], "navwarn_add")
+        self.assertEqual(len(prop["after"]), 1)
+        state = {}
+        key, msg = F.merge_add(state, prop, NOW)
+        self.assertEqual(key, "chat-en:粤航警0461/26")
+        it = state[key]
+        self.assertTrue(it["military"] and M.is_chinese_title(it["title"]))
+        self.assertEqual(M.extract_own_id(it["title"]), "粤航警0461/26")
+        self.assertEqual(it["bureau"], "广东海事局")
+        self.assertTrue(M._is_chat_added(it))
+        feats = M.build_geojson(state)["features"]
+        self.assertEqual(feats[0]["properties"]["kind"], "area")
+        self.assertTrue(feats[0]["properties"]["ai_read"])
+        self.assertIsNone(F.merge_add(state, prop, NOW)[1])          # 2回目は何もしない
+        # 中国語版が軍事として収集されたら、足した方は地図に出さない
+        state["u"] = {"own_id": "粤航警461/26", "military": True, "title": "军事演习—粤航警461/26",
+                      "groups": it["groups"], "url": "u"}
+        self.assertEqual([f["properties"]["url"] for f in M.build_geojson(state)["features"]], ["u"])
+        with self.assertRaises(F.Rejected):
+            F.merge_add({"u": state["u"]}, prop, NOW)
+
+    def test_merge_existing_and_reparse(self):
+        st = {"u": {"own_id": "粤航警461/26", "military": False, "title": "航行警告—粤航警461/26", "url": "u"}}
+        c = F.find_add_candidate(msgs(EN), st)
+        prop = F.propose_add(c, ANS, EN, "20261210030000-abcdef", "m", NOW)
+        key, _ = F.merge_add(st, prop, NOW)
+        it = st["u"]
+        self.assertTrue(it["military"])
+        self.assertEqual(it["military_by"], "chat")
+        self.assertEqual(len(it["groups"]), 1)
+        # 中国語の本文から座標が読めないうちは残し、読めたらそちらを使う
+        self.assertTrue(M._keep_ai_groups(it, [], "中文"))
+        self.assertFalse(M._keep_ai_groups(it, [[{"lat": 1, "lon": 2}]], "中文"))
+        self.assertEqual(it["ai"]["status"], "superseded")
+
+    def test_find_target_english_id(self):
+        st = {"a": {"own_id": "粤航警461/26", "military": True}}
+        self.assertEqual(F.find_target(msgs("YUE HANG JING 0461/26 の形を直して"), {}, st)[1], "a")
+
+    def test_chat_reply_then_apply(self):
+        import json, os, subprocess, tempfile
+        from unittest import mock
+        import data_crypt
+        import qwen_chat as Q
+        key = "test-key"
+        box = data_crypt.encrypt_bytes(json.dumps({"req": "20261210030000-abcdef", "summary": False, "messages": [
+            {"role": "user", "content": "これ英語版にしか出てない。追加して\n" + EN}]}, ensure_ascii=False).encode(), key)
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.dict(os.environ, {"VIEWER_KEY": key, "CHAT_BOX": box.decode()}), \
+             mock.patch.object(Q, "answer", return_value=json.dumps(ANS, ensure_ascii=False)) as m:
+            st = Path(d) / "s.json"
+            st.write_text("{}", encoding="utf-8")
+            out = Path(d) / "r.json.enc"
+            Q.main(["--model", "m.gguf", "--out", str(out), "--msa-state", str(st)])
+            res = json.loads(data_crypt.decrypt_bytes(out.read_bytes(), key))
+            self.assertEqual(m.call_args.kwargs["schema"], F.ADD_SCHEMA)
+            prop = res["proposal"]
+            self.assertEqual((prop["kind"], prop["id"]), ("navwarn_add", "粤航警0461/26"))
+            # data の作業ツリーに当てる(push しない)
+            w = Path(d) / "w"
+            (w / "msa_out").mkdir(parents=True)
+            (w / "msa_out/state.json.enc").write_bytes(data_crypt.encrypt_bytes(b"{}", key))
+            msg = F.apply_to_data(prop, w, "20261210031000-zzzzzz", key, now=NOW, push=False)
+            self.assertIn("追加", msg)
+            state = json.loads(data_crypt.decrypt_bytes((w / "msa_out/state.json.enc").read_bytes(), key))
+            gj = json.loads(data_crypt.decrypt_bytes((w / "msa_out/military.geojson.enc").read_bytes(), key))
+        self.assertIn("chat-en:粤航警0461/26", state)
+        self.assertEqual(gj["features"][0]["properties"]["valid_start"], "2026-12-12T00:00:00+00:00")
+
+
+if __name__ == "__main__":
+    unittest.main()
