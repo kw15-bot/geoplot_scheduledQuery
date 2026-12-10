@@ -1120,7 +1120,8 @@ def merge_add(state, prop, now):
             raise Rejected(f"{prop['id']} は中国語版が軍事として収集済み(そちらが地図に出ます)")
     item = build_add_item(prop["cand"], prop["validity"], prop["activity"], now, prop["req"], prop.get("model", ""))
     meta = {"status": "accepted", "source": "chat-en", "model": prop.get("model", ""), "at": now.isoformat(timespec="seconds"),
-            "chat_req": prop["req"], "shapes": prop["desc"], "issues": ["英語版にしか出ていない(収集の対象外)"]}
+            "chat_req": prop["req"], "shapes": prop["desc"], "issues": ["中国語版は収集済みだが軍事判定から漏れていた" if prop["cand"].get("existing_key")
+                       else "英語版にしか出ていない(収集の対象外)"]}
     ek = prop["cand"].get("existing_key")
     if ek and ek in state:
         it = state[ek]
