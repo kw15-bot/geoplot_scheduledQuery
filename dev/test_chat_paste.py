@@ -105,8 +105,6 @@ class ArchiveFix(unittest.TestCase):
                 kind, key, rec = F.find_target(msgs, {}, {}, archive_dir=plain)
                 self.assertEqual((kind, key), ("notam", "archive:notam_2026-11.geojson:77"))
                 self.assertIn("Archive", F.context_for(kind, rec))
-                with self.assertRaises(F.Rejected):
-                    F.propose(kind, key, rec, {"action": "hide"}, "消して", "r1")
                 prop = F.propose(kind, key, rec, {"action": "remove_points", "area": 1, "indices": [3]}, "3番目の点を消して", "r1")
                 prop["kind"] = "notam"
                 arc = Path(wt, "notam_out/archive"); arc.mkdir(parents=True)
@@ -122,6 +120,22 @@ class ArchiveFix(unittest.TestCase):
                 self.assertEqual(f77["properties"]["chat_fix"]["chat_req"], "r1")
                 self.assertEqual(f78["geometry"], other["geometry"])                    # ほかは変えない
                 self.assertEqual(F.apply_to_data(prop, wt, "a1", key="test-key", push=False), "この案はもう当ててあります")
+                # 非表示にする → 表示に戻す(Archive でも)
+                kind, key, rec = F.find_target([{"role": "user", "content": "U2817/26 を地図から消して"}], {}, {}, archive_dir=plain)
+                h = F.propose(kind, key, rec, {"action": "hide"}, "U2817/26 を地図から消して", "r2")
+                with self.assertRaises(F.Rejected):
+                    F.propose(kind, key, rec, {"action": "unhide"}, "戻して", "r2x")       # 非表示になっていない
+                self.assertIn("非表示に", F.apply_to_data(h, wt, "a2", key="test-key", push=False))
+                out = json.loads(data_crypt.decrypt_bytes((arc / "notam_2026-11.geojson.enc").read_bytes(), "test-key"))
+                f77 = next(f for f in out["features"] if f["properties"]["nms_id"] == "77")
+                self.assertTrue(f77["properties"]["hidden"])
+                self.assertEqual(len(f77["geometry"]["coordinates"][0]), 5)            # 直した図形は残る
+                hidden_rec = F.archive_rec(f77, "notam_2026-11.geojson")
+                self.assertTrue(F.is_hidden("notam", hidden_rec))
+                u = F.propose("notam", key, hidden_rec, {"action": "unhide"}, "戻して", "r3")
+                self.assertIn("表示に戻", F.apply_to_data(u, wt, "a3", key="test-key", push=False))
+                out = json.loads(data_crypt.decrypt_bytes((arc / "notam_2026-11.geojson.enc").read_bytes(), "test-key"))
+                self.assertNotIn("hidden", next(f for f in out["features"] if f["properties"]["nms_id"] == "77")["properties"])
         finally:
             if old is None:
                 os.environ.pop("VIEWER_KEY", None)

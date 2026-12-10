@@ -234,7 +234,7 @@ def context_for(kind, rec, aip=None):
                 lines.append(f"- 区域{i}: 多角形 " + " → ".join(f"({j}) {fmt_pt(p['lat'], p['lon'])}" for j, p in enumerate(g, 1)))
     iss = issues_of(kind, rec)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
-    lines.append("地図での表示: " + (f"Archive({rec['_archived']}。図形は直せる・非表示にはできない)" if rec.get("_archived")
+    lines.append("地図での表示: " + (f"Archive({rec['_archived']}。{'非表示にしている' if rec.get('_hidden') else '表示中'}。図形の直し・非表示にできる)" if rec.get("_archived")
                                     else "非表示(会話で非表示にした)" if is_hidden(kind, rec) else "表示中"))
     if aip and aip.get("lines"):
         lines += aip["lines"]
@@ -703,6 +703,8 @@ def edit_to_shapes(kind, rec, edit):
 
 def is_hidden(kind, rec):
     """会話で非表示にした警報か(本文が変わっていれば False = 自動で表示に戻る)。"""
+    if (rec or {}).get("_archived") is not None:
+        return bool(rec.get("_hidden"))          # Archive の NOTAM(properties.hidden)
     h = (rec or {}).get("hidden") or {}
     return bool(h.get("text_hash")) and h["text_hash"] == text_hash(kind, rec)
 
@@ -729,8 +731,6 @@ def propose(kind, key, rec, edit, user_text, req, model="", aip=None, idx=None):
     if not edit or edit.get("action") in (None, "none"):
         return None
     if edit.get("action") in ("hide", "unhide"):
-        if str(key).startswith("archive:"):
-            raise Rejected("Archive の NOTAM は非表示・表示の切り替えはできない(図形の直しだけ)")
         return propose_visibility(kind, key, rec, edit["action"], user_text, req, model)
     names = dict((aip or {}).get("names") or {})
     shapes, what = edit_to_shapes(kind, rec, edit)
@@ -1572,25 +1572,48 @@ def apply_archive(prop, w, apply_req, key, now, push=True, log=print):
         rec = archive_rec(feat, rel)
         if text_hash("notam", rec) != prop["text_hash"]:
             raise Rejected("その NOTAM の本文が変わった。もう一度頼んでください")
-        if (feat["properties"].get("chat_fix") or {}).get("chat_req") == prop["req"]:
+        if (feat["properties"].get("chat_fix") or {}).get("chat_req") == prop["req"] or \
+                (feat["properties"].get("chat_visibility") or {}).get("chat_req") == prop["req"]:
             return "この案はもう当ててあります"
+        mark = {"by": "chat", "chat_req": prop["req"], "at": now.isoformat(timespec="seconds"), "reason": prop.get("reason", "")}
+        if prop.get("action") == "hide":
+            feat["properties"]["hidden"] = True           # ビューアの Archive の一覧・地図が出さない
+            feat["properties"]["chat_visibility"] = {**mark, "action": "hide"}
+        elif prop.get("action") == "unhide":
+            feat["properties"].pop("hidden", None)
+            feat["properties"]["chat_visibility"] = {**mark, "action": "unhide"}
+        if prop.get("action") in ("hide", "unhide"):
+            verb = "非表示に" if prop["action"] == "hide" else "表示に戻"
+            done = _commit_archive(w, path, fc, rel, prop, apply_req, key, push, f"{prop['id']} を{verb}しました(Archive)", log)
+            if done:
+                return done
+            log(f"[apply] push に失敗、やり直し {attempt + 1}")
+            continue
         _rings, parts = build("notam", rec, prop["shapes"], prop["user_text"], prop.get("names"))
         apply_to("notam", rec, parts, {})
         feat["geometry"] = rec["geometry"]
         feat["properties"].update(geometry_source=rec["geometry_source"], qline_offset_nm=rec.get("qline_offset_nm"),
                                   chat_fix={"by": "chat", "chat_req": prop["req"], "at": now.isoformat(timespec="seconds"),
                                             "shapes": prop["desc"], "model": prop.get("model", "")})
-        text = json.dumps(fc, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"   # 収集(write_if_changed)と同じ形
-        path.write_bytes(data_crypt.encrypt_bytes(text.encode("utf-8"), key))
-        if not push:
-            return f"{prop['id']} を直しました(Archive)"
-        _git(w, "add", rel + ".enc")
-        _git(w, "commit", "-q", "-m", f"Chat fix {prop['id']} in archive ({apply_req}) [skip ci]")
-        r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
-        if r.returncode == 0:
-            return f"{prop['id']} を直して公開しました(Archive。地図に反映されるまで最大10分ほど)"
+        done = _commit_archive(w, path, fc, rel, prop, apply_req, key, push, f"{prop['id']} を直しました(Archive)", log)
+        if done:
+            return done
         log(f"[apply] push に失敗、やり直し {attempt + 1}")
     raise Rejected("data ブランチへの書き込みが混み合って失敗した。もう一度押してください")
+
+
+def _commit_archive(w, path, fc, rel, prop, apply_req, key, push, done_text, log=print):
+    """Archive の月ファイルを書いて commit / push。成功したら説明の文、push に失敗したら None(やり直す)。"""
+    text = json.dumps(fc, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"   # 収集(write_if_changed)と同じ形
+    path.write_bytes(data_crypt.encrypt_bytes(text.encode("utf-8"), key))
+    if not push:
+        return done_text
+    _git(w, "add", rel + ".enc")
+    _git(w, "commit", "-q", "-m", f"Chat {prop.get('action') or 'fix'} {prop['id']} in archive ({apply_req}) [skip ci]")
+    r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
+    if r.returncode == 0:
+        return done_text.replace("しました(Archive)", "して公開しました(Archive。地図に反映されるまで最大10分ほど)")
+    return None
 
 
 def main(argv=None):
@@ -1700,7 +1723,7 @@ def paste_summary(kind, rec, now=None, archived=None):
                          f"{len(miss)}点が図形に入っていません: " + " / ".join(fmt_pt(*p) for p in miss[:6])))
     iss = issues_of(kind, rec, now)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
-    lines.append("形がおかしければ、正しい順番を教えてください。直す案を作ります(Archive の図形も直せます)。" if archived
+    lines.append("形がおかしければ正しい順番を、地図から外したければ「非表示にして」と言ってください(Archive でもできます)。" if archived
                  else "形や期間がおかしければ、正しい順番・期間を教えてください。直す案を作ります。")
     return "\n".join(lines)
 
@@ -1768,7 +1791,7 @@ def archive_rec(feat, path):
            "effective_start": p.get("valid_start"), "effective_end": p.get("valid_end"),
            "coordinates": q[1] if q else None,
            "geometry": feat.get("geometry"), "geometry_source": p.get("geometry_source"),
-           "_key": f"archive:{Path(path).name}:{p.get('nms_id')}"}
+           "_hidden": bool(p.get("hidden")), "_key": f"archive:{Path(path).name}:{p.get('nms_id')}"}
     end = str(p.get("valid_end") or "")[:16].replace("T", " ")
     st = p.get("status")
     if st == "cancelled":
