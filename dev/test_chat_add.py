@@ -182,6 +182,23 @@ class ChatAddTest(unittest.TestCase):
         self.assertFalse(m.called)                       # 決まった答え(モデルを使わない)
         self.assertIn("粤航警999/26", res["reply"])
 
+    def test_english_validity_formats(self):
+        """英語版の期間のいろいろな書き方を、Qwen に頼らず読む(2026-12-10)。"""
+        now = dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc)
+        cases = {
+            "FROM 092320UTC TO 100021UTC DEC": ("2026-12-09T23:20", "2026-12-10T00:21", 1),
+            "FROM 092320UTC DEC TO 100021UTC DEC": ("2026-12-09T23:20", "2026-12-10T00:21", 1),
+            "092320UTC TO 100021UTC DEC": ("2026-12-09T23:20", "2026-12-10T00:21", 1),
+            "FROM 300000UTC NOV TO 020000UTC DEC": ("2026-11-30T00:00", "2026-12-02T00:00", 1),
+            "FROM 300000UTC TO 020000UTC JAN 2027": ("2026-12-30T00:00", "2027-01-02T00:00", 1),
+            "FROM 0800 TO 1700 BEIJING TIME ON 12 DEC": ("2026-12-12T00:00", "2026-12-12T09:00", 1),
+            "DAILY 0000 TO 0900 UTC 14 TO 16 DEC": ("2026-12-14T00:00", "2026-12-16T09:00", 3),
+        }
+        for t, (a, b, n) in cases.items():
+            v = F.english_validity(t, now)
+            self.assertEqual((v["start"][:16], v["end"][:16], v["period_count"]), (a, b, n), t)
+        self.assertIsNone(F.english_validity("AREA 21-47.00N 113-38.00E 21-44.00N 113-41.00E", now))
+
 
 if __name__ == "__main__":
     unittest.main()
