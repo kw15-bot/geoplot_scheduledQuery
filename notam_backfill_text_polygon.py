@@ -155,6 +155,8 @@ def reconcile_state_active_record(rec, e_text_source):
 def reconcile_archive_feature(feat):
     """archive/notam_YYYY-MM.geojson の1 featureを再検証。戻り値は変更したら True。"""
     p = feat.get("properties") or {}
+    if p.get("chat_fix"):          # 2026-12-11: 会話で直した図形は触らない
+        return False
     raw_text = p.get("raw_text")
     e_text = C.e_section(raw_text, raw_text)
     rings = C.text_rings(e_text)

@@ -94,6 +94,13 @@ def rebuild_geojson(active: dict, now):
     return {"type": "FeatureCollection", "features": features}
 
 
+def _newer_chat_fix(remote, local):
+    """remote の feature に、local より新しい会話の直し(properties.chat_fix)があるか。"""
+    r = ((remote.get("properties") or {}).get("chat_fix") or {}).get("at") or ""
+    l = ((local.get("properties") or {}).get("chat_fix") or {}).get("at") or ""
+    return bool(r) and r > l
+
+
 def merge_archive_fc(local_fc: dict, remote_fc: dict) -> dict:
     """archive/notam_YYYY-MM.geojson を properties.nms_id キーで統合(ローカル優先)。
     notam_cn_collect.py の archive_ended() 内の byid パターンと同じ考え方。"""
@@ -105,6 +112,10 @@ def merge_archive_fc(local_fc: dict, remote_fc: dict) -> dict:
     for f in (local_fc or {}).get("features", []):
         nid = (f.get("properties") or {}).get("nms_id")
         if nid:
+            # 2026-12-11: 会話で直した Archive の図形(properties.chat_fix)は、このランの古い写しで上書きしない
+            rf = byid.get(nid)
+            if rf and _newer_chat_fix(rf, f):
+                continue
             byid[nid] = f  # ローカル(このラン)を優先
     return {"type": "FeatureCollection", "features": sorted(byid.values(), key=C.sort_key)}
 

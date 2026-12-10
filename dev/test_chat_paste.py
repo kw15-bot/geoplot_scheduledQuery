@@ -67,3 +67,63 @@ class Archive(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchiveMerge(unittest.TestCase):
+    def test_merge_keeps_chat_fix(self):
+        import notam_commit_state as NCS
+        base = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [1, 2]},
+                "properties": {"nms_id": "1", "number": "A0001/26", "valid_start": "2026-11-01T00:00:00+00:00"}}
+        fixed = {**base, "geometry": {"type": "Point", "coordinates": [3, 4]},
+                 "properties": {**base["properties"], "chat_fix": {"at": "2026-12-11T00:00:00+00:00"}}}
+        out = NCS.merge_archive_fc({"features": [base]}, {"features": [fixed]})
+        self.assertEqual(out["features"][0]["geometry"]["coordinates"], [3, 4])      # 古い写しで上書きしない
+        out = NCS.merge_archive_fc({"features": [fixed]}, {"features": [base]})
+        self.assertEqual(out["features"][0]["geometry"]["coordinates"], [3, 4])
+
+
+class ArchiveFix(unittest.TestCase):
+    """2026-12-11: Archive の NOTAM も会話で直せる(探す → 案 → data の作業ツリーの Archive ファイルに当てる)。"""
+    def test_archive_fix_end_to_end(self):
+        import json, os, tempfile
+        import data_crypt
+        TEXT = ("U2817/26 NOTAMN\nQ)RCAA/QRDCA/IV/BO/W/000/005/2511N12124E001\nA)RCAA B)2611010000 C)2611020000\n"
+                "E) AREA AS FLW:\n251059N 1212251E\n251223N 1212408E\n251223N 1212407E\n250942N 1212715E\n250856N 1212506E\n251059N 1212251E")
+        ring = [[121.380833, 25.183056], [121.402222, 25.206389], [121.401944, 25.206389],
+                [121.454167, 25.161667], [121.418333, 25.148889], [121.380833, 25.183056]]
+        feat = {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
+                "properties": {"number": "U2817/26", "notam_type": "N", "icao_location": "RCAA", "raw_text": TEXT, "nms_id": "77",
+                               "status": "expired", "valid_start": "2026-11-01T00:00:00+00:00", "valid_end": "2026-11-02T00:00:00+00:00",
+                               "geometry_source": "text-polygon", "last_updated": "2026-11-01T00:00:00Z"}}
+        other = json.loads(json.dumps(feat)); other["properties"].update(number="U0001/26", nms_id="78")
+        fc = {"type": "FeatureCollection", "features": [feat, other]}
+        old = os.environ.get("VIEWER_KEY"); os.environ["VIEWER_KEY"] = "test-key"
+        try:
+            with tempfile.TemporaryDirectory() as plain, tempfile.TemporaryDirectory() as wt:
+                Path(plain, "notam_2026-11.geojson").write_text(json.dumps(fc))
+                msgs = [{"role": "user", "content": "U2817/26 の3番目の点を消して"}]
+                kind, key, rec = F.find_target(msgs, {}, {}, archive_dir=plain)
+                self.assertEqual((kind, key), ("notam", "archive:notam_2026-11.geojson:77"))
+                self.assertIn("Archive", F.context_for(kind, rec))
+                with self.assertRaises(F.Rejected):
+                    F.propose(kind, key, rec, {"action": "hide"}, "消して", "r1")
+                prop = F.propose(kind, key, rec, {"action": "remove_points", "area": 1, "indices": [3]}, "3番目の点を消して", "r1")
+                prop["kind"] = "notam"
+                arc = Path(wt, "notam_out/archive"); arc.mkdir(parents=True)
+                text = json.dumps(fc, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+                (arc / "notam_2026-11.geojson.enc").write_bytes(data_crypt.encrypt_bytes(text.encode(), "test-key"))
+                msg = F.apply_to_data(prop, wt, "a1", key="test-key", push=False)
+                self.assertIn("Archive", msg)
+                out = json.loads(data_crypt.decrypt_bytes((arc / "notam_2026-11.geojson.enc").read_bytes(), "test-key"))
+                f77 = next(f for f in out["features"] if f["properties"]["nms_id"] == "77")
+                f78 = next(f for f in out["features"] if f["properties"]["nms_id"] == "78")
+                self.assertEqual(len(f77["geometry"]["coordinates"][0]), 5)            # 4点 + 閉じ
+                self.assertEqual(f77["properties"]["geometry_source"], "ai-polygon")
+                self.assertEqual(f77["properties"]["chat_fix"]["chat_req"], "r1")
+                self.assertEqual(f78["geometry"], other["geometry"])                    # ほかは変えない
+                self.assertEqual(F.apply_to_data(prop, wt, "a1", key="test-key", push=False), "この案はもう当ててあります")
+        finally:
+            if old is None:
+                os.environ.pop("VIEWER_KEY", None)
+            else:
+                os.environ["VIEWER_KEY"] = old

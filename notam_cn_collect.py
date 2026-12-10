@@ -944,6 +944,11 @@ def archive_ended(active, now, keep_days, notice_days, out_dir, dry, stats):
             prev = byid.get(rid)
             if prev:                                     # 差分に再登場した古いNOTAMで first_seen が変わらないように
                 feat["properties"]["first_seen"] = prev["properties"].get("first_seen", feat["properties"]["first_seen"])
+                # 2026-12-11: Archive で会話で直した図形は、本文が同じなら残す
+                if prev["properties"].get("chat_fix") and prev["properties"].get("raw_text") == feat["properties"].get("raw_text"):
+                    feat["geometry"] = prev.get("geometry")
+                    for k in ("geometry_source", "qline_offset_nm", "chat_fix"):
+                        feat["properties"][k] = prev["properties"].get(k)
             byid[rid] = feat
         fc["features"] = sorted(byid.values(), key=sort_key)
         if write_if_changed(path, fc, dry=dry):
