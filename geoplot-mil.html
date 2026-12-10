@@ -539,22 +539,17 @@ select{
    タブや版数が右にはみ出していた。題名は折り返さない・文字と余白を小さく */
 @media (max-width:700px){
   .header{gap:6px;padding:0 8px;}
-  .brand{white-space:nowrap;flex:none;font-size:12px;letter-spacing:.02em;gap:5px;}
+  .brand{white-space:nowrap;flex:1;font-size:14px;letter-spacing:.02em;gap:5px;}   /* v5.8.5: 題名を大きく、空きは題名の右に寄せてタブを右寄せ(ユーザー指示) */
+  .header .header-spacer{display:none;}
   .brand .dot{width:7px;height:7px;}
   .mode-tab{font-size:11px;padding:6px 7px;}
   .mode-tabs-news{margin-left:0;}
   .app-version{font-size:9px;margin-right:0;}
   .header .notif-bell{padding-left:2px;padding-right:2px;}
 }
-/* v5.8.5: スマホ横向き(PC と同じ横並び)のヘッダー。題名を大きく、タブを右寄せにして報道と版数の間を詰める(ユーザー指示) */
-@media (max-width:1100px) and (orientation:landscape) and (max-height:600px){
-  .brand{font-size:18px;flex:1;white-space:nowrap;}
-  .brand .dot{width:9px;height:9px;}
-  .header .header-spacer{flex:0 0 14px;}
-}
 @media (max-width:340px){ .app-version{display:none;} }   /* 幅320(初代 iPhone SE など)は版数を出さない */
 @media (max-width:380px){
-  .brand{font-size:11px;letter-spacing:0;}
+  .brand{font-size:13px;letter-spacing:0;}
   .mode-tab{font-size:10.5px;padding:6px 5px;}
   .header{gap:4px;padding:0 6px;}
 }
