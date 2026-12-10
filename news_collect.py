@@ -797,15 +797,23 @@ def collect_weibo_refreshing(state, now, path=None, get_factory=None):
             # 鍵は Secret のハッシュの先頭だけ(値そのものは書かない)
             src = state.setdefault("sources", {}).setdefault("weibo", {})
             key = shash[:12]
+            # 2026-12-10: Chrome の拡張機能が送った cookie(weibo_cookie_push.py)は、送るたびに鍵が変わり、日数は送った時刻から
+            # (= 6日目の通知は「拡張機能から6日届いていない」)。鍵は p + 送ったものの印
+            pushed = saved if label == "保存した cookie" and saved.get("pushed") else None
+            if pushed:
+                key = "p" + str(pushed.get("push_id") or "")[:12]
+            src["cookie_pushed"] = bool(pushed)
             if src.get("cookie_key") != key:
-                src["cookie_key"], src["cookie_since"] = key, now
+                src["cookie_key"], src["cookie_since"] = key, (pushed.get("since") or now) if pushed else now
         if path and not auth_failed:
             new = jar.header()
             if not saved or new != saved.get("cookie"):
                 path.parent.mkdir(parents=True, exist_ok=True)
+                keep = {k: saved[k] for k in ("pushed", "push_id", "sub_expires") if k in saved} \
+                    if saved and label == "保存した cookie" else {}   # 拡張機能から届いた印は書き直しても残す
                 path.write_text(json.dumps({"secret_hash": shash, "cookie": new, "updated_at": now,
-                                            "since": (saved or {}).get("since") if label == "保存した cookie" else now},
-                                           ensure_ascii=False), encoding="utf-8")
+                                            "since": (saved or {}).get("since") if label == "保存した cookie" else now,
+                                            **keep}, ensure_ascii=False), encoding="utf-8")
             print(f"[weibo] {label}を使用。微博が新しくした cookie: {sorted(jar.changed) or 'なし'}"
                   f"(Secret 更新からの日数の目安: since={(saved or {}).get('since') if label == '保存した cookie' else now})",
                   file=sys.stderr)

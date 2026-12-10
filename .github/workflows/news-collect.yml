@@ -90,8 +90,21 @@ jobs:
         id: wbc_after
         if: always()
         run: echo "h=$(sha256sum "$RUNNER_TEMP/weibo_cookie/cookie.json" 2>/dev/null | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      # 2026-12-10: 収集の途中に拡張機能から新しい cookie が届いていたら(weibo-cookie-push.yml)、古い方で上書きしない
+      - name: Check newer Weibo cookie
+        id: wbc_newer
+        if: always()
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/weibo_cookie/cookie.json   # 同じパスでないと同じキャッシュと見なされない(lookup-only なので戻さない)
+          key: weibo-cookie-${{ github.run_id }}
+          restore-keys: weibo-cookie-
+          lookup-only: true
       - name: Save Weibo cookie
-        if: always() && steps.wbc_after.outputs.h != '' && steps.wbc_after.outputs.h != steps.wbc_before.outputs.h
+        if: >-
+          always() && steps.wbc_after.outputs.h != '' && steps.wbc_after.outputs.h != steps.wbc_before.outputs.h &&
+          !(startsWith(steps.wbc_newer.outputs.cache-matched-key, 'weibo-cookie-push-') &&
+            steps.wbc_newer.outputs.cache-matched-key != steps.wbc.outputs.cache-matched-key)
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/weibo_cookie/cookie.json
