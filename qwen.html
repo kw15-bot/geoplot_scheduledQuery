@@ -89,7 +89,6 @@ body.embed .card{margin-top:24px;}
 <div class="wrap">
   <form class="card hidden" id="gate" autocomplete="off">
     <h2>パスワード</h2>
-    <p>ビューアと同じパスワードを入れてください。</p>
     <input id="pw" type="password" autocomplete="current-password" required>
     <button class="btn" type="submit">開く</button>
     <div class="msg" id="gateMsg"></div>
@@ -97,22 +96,19 @@ body.embed .card{margin-top:24px;}
 
   <form class="card hidden" id="cgate" autocomplete="off">
     <h2>Qwen のパスワード</h2>
-    <p>Qwen との会話を開くためのパスワードを入れてください。</p>
     <input id="cpw" type="password" autocomplete="off" required>
     <button class="btn" type="submit">開く</button>
     <div class="msg" id="cgateMsg"></div>
   </form>
 
   <form class="card hidden" id="setup" autocomplete="off">
-    <h2>はじめに: GitHub のトークン</h2>
-    <p>Qwen は GitHub Actions の中で動きます。このページから起動するためのトークンを1回だけ作ってください(無料)。</p>
+    <h2>GitHub のトークン</h2>
     <ol>
       <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">トークンを作る画面</a>を開く</li>
       <li>Repository access: <b>Only select repositories</b> → <b>geoplot_scheduledQuery</b></li>
       <li>Permissions → Repository permissions → <b>Actions: Read and write</b>(ほかはそのまま)</li>
       <li>期限を決めて作成し、表示された文字列をここに貼る</li>
     </ol>
-    <p>トークンはこの端末の中にだけ、2つのパスワードで暗号化して保存します。</p>
     <input id="tok" type="password" placeholder="github_pat_…" required>
     <button class="btn" type="submit">保存</button>
     <div class="msg" id="setupMsg"></div>
@@ -127,7 +123,6 @@ body.embed .card{margin-top:24px;}
   <div class="wrap">
     <div class="opts">
       <label><input type="checkbox" id="useSummary" checked> 今日のまとめを Qwen に渡す</label>
-      <span>1回の返事に数分かかります</span>
     </div>
     <form class="row" id="send">
       <textarea id="q" rows="1" placeholder="Qwen に話しかける"></textarea>
@@ -333,7 +328,7 @@ function draw(waitText){
   const html = chat.messages.map((m, i) => m.role === 'assistant'
     ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">Qwen${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}${m.proposal ? propCard(m, i) : ''}</div></div>`
     : `<div class="m user"><div class="b">${fmt(m.content)}</div></div>`).join('');
-  log.innerHTML = (html || '<div class="empty">Qwen(7B)に話しかけてみてください。返事は数分かかります。<br>警報の番号(例 A1234/26、辽航警480/26)を書いて「ここがおかしい、こう直して」と伝えると、<br>その警報の図形だけを直す案を出します。確かめてから「直して公開」で地図に反映されます。<br>英語版にしか出ていない航行警報は、番号と座標の入った英語の本文を貼って「追加して」と伝えると、地図に足す案を出します。</div>')
+  log.innerHTML = (html || '<div class="empty">返事は数分かかります</div>')
     + (chat.pending ? `<div class="wait"><span class="spin"></span><span id="waitText">${fmt(waitText || '送りました…')}</span></div>` : '');
   $('#sendBtn').disabled = !!chat.pending;
   window.scrollTo(0, document.body.scrollHeight);
