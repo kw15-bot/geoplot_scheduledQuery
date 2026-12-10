@@ -95,9 +95,11 @@ def rebuild_geojson(active: dict, now):
 
 
 def _newer_chat_fix(remote, local):
-    """remote の feature に、local より新しい会話の直し(properties.chat_fix)があるか。"""
-    r = ((remote.get("properties") or {}).get("chat_fix") or {}).get("at") or ""
-    l = ((local.get("properties") or {}).get("chat_fix") or {}).get("at") or ""
+    """remote の feature に、local より新しい会話の直し・非表示(properties.chat_fix / chat_visibility)があるか。"""
+    def last(f):
+        p = f.get("properties") or {}
+        return max(str((p.get("chat_fix") or {}).get("at") or ""), str((p.get("chat_visibility") or {}).get("at") or ""))
+    r, l = last(remote), last(local)
     return bool(r) and r > l
 
 
