@@ -398,7 +398,6 @@ async function poll(){
   clearTimeout(pollTimer);
   const p = chat.pending; if (!p) return;
   const sec = Math.round((Date.now() - p.at) / 1000);
-  const el = `(${Math.floor(sec / 60)}:${pad(sec % 60)})`;
   try {
     const f = await gh(`/contents/chat/${p.req}.json.enc?ref=chat&t=${Date.now()}`, { headers:{ 'Accept':'application/vnd.github.raw+json' } });
     if (f.ok){ return finish(JSON.parse(await open_(await f.text()))); }
@@ -421,12 +420,21 @@ async function poll(){
       }
     }
     if (sec > 30 * 60) return finish({ error: '30分たっても返事がありませんでした。もう一度送ってみてください。' });
-    const w = $('#waitText'); if (w) w.textContent = text + ' ' + el;
+    p.waitText = text;
   } catch(e){
-    const w = $('#waitText'); if (w) w.textContent = '通信を再試行しています… ' + el;
+    p.waitText = '通信を再試行しています…';
   }
+  tick();
   pollTimer = setTimeout(poll, 6000);
 }
+// 経過時間の表示だけを1秒おきに進める(GitHub への問い合わせは6秒おきのまま。回数の上限があるため)
+function tick(){
+  const p = chat.pending, w = $('#waitText');
+  if (!p || !w) return;
+  const sec = Math.max(0, Math.floor((Date.now() - p.at) / 1000));
+  w.textContent = (p.waitText || '送りました…') + ` (${Math.floor(sec / 60)}:${pad(sec % 60)})`;
+}
+setInterval(tick, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && chat.pending) poll(); });
 
 if (EMBED){
