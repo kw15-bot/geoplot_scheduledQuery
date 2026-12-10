@@ -264,15 +264,18 @@ def weibo_cookie_reminder(news, state, now=None):
     if sent.get("key") != key:
         sent = {"key": key, "kinds": []}
     kind = body = None
+    pushed = str(key).startswith("p")   # 2026-12-10: Chrome の拡張機能が送った cookie(weibo_cookie_push.py)
     if w.get("auth_error_at"):
-        kind, body = "expired", "微博の cookie が切れました。取り直して Secret を更新してください"
+        kind, body = "expired", ("微博の cookie が切れました。Chrome で微博にログインし直してください(拡張機能が送ります)" if pushed
+                                 else "微博の cookie が切れました。取り直して Secret を更新してください")
     else:
         try:
             since = dt.datetime.fromisoformat(str(w.get("cookie_since")).replace("Z", "+00:00"))
         except ValueError:
             since = None
         if since and now - since >= dt.timedelta(days=WEIBO_REMIND_DAYS):
-            kind, body = "day6", "微博の cookie がまもなく切れます(更新から6日)。取り直して Secret を更新してください"
+            kind, body = "day6", ("微博の cookie が拡張機能から6日届いていません。Chrome を開いて微博にログインしているか確かめてください"
+                                  if pushed else "微博の cookie がまもなく切れます(更新から6日)。取り直して Secret を更新してください")
     if not kind or kind in sent["kinds"]:
         return None
     sent["kinds"].append(kind)

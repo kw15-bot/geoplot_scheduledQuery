@@ -1,0 +1,40 @@
+name: Weibo cookie push
+
+# 2026-12-10: Chrome の拡張機能(weibo-cookie-ext/)が、ログイン中の微博の cookie を暗号化して送ってくる(HANDOFF_NOTAM.md §32)。
+# 開いて、微博を1回読めるか確かめてから、収集(news-collect.yml)が使う cookie を Actions のキャッシュに保存する。
+# 収集は restore-keys「weibo-cookie-」でいちばん新しいものを戻すので、次の収集からこれを使う。値はログに出さない。
+on:
+  workflow_dispatch:
+    inputs:
+      box:
+        description: "拡張機能が送る暗号化した箱(手で入れない)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weibo-cookie-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q cryptography
+      - name: Receive
+        env:
+          BOX: ${{ inputs.box }}
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          WEIBO_COOKIE: ${{ secrets.WEIBO_COOKIE }}   # 中身は使わない。収集が「Secret が同じ間は保存分を使う」と判断するためのハッシュだけ
+        run: python weibo_cookie_push.py --out "$RUNNER_TEMP/weibo_cookie/cookie.json"
+      - name: Save Weibo cookie
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/weibo_cookie/cookie.json
+          key: weibo-cookie-push-${{ github.run_id }}

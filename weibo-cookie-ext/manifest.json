@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "geoplot 微博 cookie 送信",
+  "version": "1.0",
+  "description": "Chrome でログイン中の微博の cookie を暗号化して、geoplot の収集(GitHub Actions)へ送る",
+  "permissions": ["cookies", "storage", "alarms"],
+  "host_permissions": ["https://weibo.com/*", "https://*.weibo.com/*", "https://api.github.com/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "微博 cookie 送信" }
+}
