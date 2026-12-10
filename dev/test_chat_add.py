@@ -248,6 +248,35 @@ class ChatAddTest(unittest.TestCase):
         self.assertNotEqual(r, sq)
         self.assertFalse(M._ring_self_intersects(r))
 
+    def test_english_formats_from_samples(self):
+        """海事局の英語版の実例(2026-12-10、85件)にあった書き方。中国語版の組と同じ期間になること。"""
+        now = dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc)
+        cases = {
+            # 1日に2つの時間帯(日をまたぐものあり)。中国語版 云航警206/26「自12月6日至8日每日0500时至1000时及1500时至1800时」と同じ
+            "GUN FIRING 2100UTC TO 0200UTC AND 0700UTC TO 1000UTC DAILY FROM 5 DEC TO 8 DEC IN AREA": ("2026-12-05T21:00", "2026-12-08T10:00", 6),
+            # 日時の組が続き、月が最後だけ
+            "FROM 080400UTC TO 081000UTC，082200UTC TO 091000UTC DEC. WIDE BERTH": ("2026-12-08T04:00", "2026-12-09T10:00", 2),
+            # 時刻なしの日付の範囲 = 北京時間の終日
+            "SEA TRIAL WORK FROM 8 TO 17 DEC. CAUTION": ("2026-12-07T16:00", "2026-12-17T16:00", 1),
+            "FROM 7 DEC. TO 9 DEC.CAUTION": ("2026-12-06T16:00", "2026-12-09T16:00", 1),
+            "FROM 29 NOV TO 01 DEC,LENGTH": ("2026-11-28T16:00", "2026-12-01T16:00", 1),
+            "24 HOURS DAILY FROM 6st TO 31st DEC 2026.SAND": ("2026-12-05T16:00", "2026-12-31T16:00", 1),
+            # FROM NOW(始まりは発布时间)、年が2桁
+            "发布时间：2026-12-03 10:20 X FROM NOW TO 061600 UTC JAN 27 IN AREA": ("2026-12-03T02:20", "2027-01-06T16:00", 1),
+            "0100 UTC TO 0400 UTC DAILY FROM 26 TO 27 NOV. ENTERING": ("2026-11-26T01:00", "2026-11-27T04:00", 2),
+        }
+        for t, (a, b, n) in cases.items():
+            v = F.english_validity(t, now)
+            self.assertIsNotNone(v, t)
+            self.assertEqual((v["start"][:16], v["end"][:16], v["period_count"]), (a, b, n), t)
+        self.assertEqual(F.activity_from("GUN FIRING—LYG183/26"), "实弹射击")
+        self.assertEqual(F.activity_from("WRECKAGE FROM THE ROCKET WILL FALL—HN265/26"), "火箭残骸掉落")
+        self.assertEqual(F.activity_from("MILITARY EXERCISES—HN263/26"), "军事训练")
+        self.assertEqual(F.activity_from("SOMETHING ELSE", {"activity": "军事活动"}), "军事活动")
+        # 中国語: 1日に2つの時間帯
+        v = M.summarize_validity("自12月6日至8日每日0500时至1000时及1500时至1800时在34-02.13N120-22.10E诸点连线范围内进行实弹射击。", 2026)
+        self.assertEqual((v["start"].isoformat()[:16], v["end"].isoformat()[:16]), ("2026-12-05T21:00", "2026-12-08T10:00"))
+
 
 if __name__ == "__main__":
     unittest.main()

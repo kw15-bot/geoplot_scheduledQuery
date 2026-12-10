@@ -872,11 +872,16 @@ def facts_for(text, state, now=None):
                      + " / ".join(f"{fmt_pt(*p)}(10進 {p[0]:.4f}, {p[1]:.4f})" for p in pts[:30]))
     import msa_scraper as M
     v = M.summarize_validity(text)
-    v = ({"start": v["start"].isoformat(), "end": v["end"].isoformat()} if v else english_validity(text, now))
+    v = ({"start": v["start"].isoformat(), "end": v["end"].isoformat(), "raw": [p["raw"] for p in v["periods"]]} if v else english_validity(text, now))
     if v:
         bj = dt.timedelta(hours=8)
         a, b = dt.datetime.fromisoformat(v["start"]), dt.datetime.fromisoformat(v["end"])
         lines.append(f"有効期間: {a:%m/%d %H:%M}〜{b:%m/%d %H:%M} UTC(北京時間 {a + bj:%m/%d %H:%M}〜{b + bj:%m/%d %H:%M})")
+        if any("終日とみなす" in r for r in (v.get("raw") or [])):
+            lines.append("期間に時刻が書いていないので、北京時間の終日(0時〜24時)とみなした")
+    act = next((zh for pat, zh in _EN_ACTIVITY if re.search(pat, str(text).upper())), None)
+    if act:
+        lines.append(f"活動(英語版の言い方 → 中国語版の言い方): {act}")
     for _k, it in same_area(text, state)[:3]:
         lines.append(f"同じ区域の警報が収集済み: {it.get('own_id')}「{it.get('title')}」— {_status_ja(it, now)}")
     return ("参考(決まった手順で読んだ結果。座標・期間・収集済みかどうかは、これをそのまま使い、自分で読み直したり計算したりしない):\n"
@@ -894,6 +899,36 @@ def fetch_msa_text(url):
         return M.extract_article_body(html) or ""
     except Exception:  # noqa: BLE001
         return ""
+
+
+# 2026-12-10: 英語版の活動名 → 中国語版の活動名。海事局の英語版と中国語版の組(実例)から:
+# MILITARY MISSION=军事任务(辽航警512) / MILITARY TRAINING=军事训练(桂航警234) / MILITARY ACTIVITIES=军事活动(云航警210) /
+# GUN FIRING=实弹射击(云航警206) / ROCKET DEBRIS FALL・WRECKAGE FROM THE ROCKET WILL FALL=火箭残骸掉落(浙航警1110・琼航警273) /
+# EMERGENCY EXERCISE=应急演习(粤航警897) / EQUIPMENT TEST=装备测试(粤航警859)。Qwen に任せず、ここで決める(当たらなければ Qwen の答え)。
+_EN_ACTIVITY = [
+    (r"ROCKET\s+DEBRIS|WRECKAGE\s+FROM\s+(?:THE\s+)?ROCKET|DEBRIS\s+(?:OF|FROM)\s+(?:THE\s+)?ROCKET|ROCKET\s+WRECKAGE", "火箭残骸掉落"),
+    (r"ROCKET\s+LAUNCH", "火箭发射"),
+    (r"MISSILE", "导弹试射"),
+    (r"GUN\s*FIRING|LIVE[\s-]*(?:AMMUNITION\s+)?FIRING|FIRING\s+(?:EXERCISE|PRACTICE|TRAINING)|SHOOTING", "实弹射击"),
+    (r"MILITARY\s+MISSION", "军事任务"),
+    (r"MILITARY\s+TRAINING|MILITARY\s+EXERCISES", "军事训练"),     # MILITARY EXERCISES も中国語版は军事训练(琼航警266/271)
+    (r"MILITARY\s+EXERCISE|NAVAL\s+EXERCISE|MILITARY\s+DRILL", "军事演习"),
+    (r"MILITARY\s+ACTIVIT", "军事活动"),
+    (r"MILITARY\s+OPERATION", "军事行动"),
+    (r"EMERGENCY\s+EXERCISE", "应急演习"),
+    (r"EQUIPMENT\s+TEST", "装备测试"),
+    (r"SEA\s+TRIAL|TRIAL\s+TRIP", "试航"),
+    (r"TOWING", "拖带作业"),
+]
+
+
+def activity_from(text, ans=None):
+    """活動名(中国語)。英語の決まった言い方なら表から、無ければ Qwen の答え。"""
+    u = str(text or "").upper()
+    for pat, zh in _EN_ACTIVITY:
+        if re.search(pat, u):
+            return zh
+    return (ans or {}).get("activity")
 
 
 ADD_SCHEMA = {
@@ -914,7 +949,16 @@ ADD_RULES = """
 - periods は本文に書いてある有効期間(日ごとに分かれていれば日ごと)。時刻の書いていない日は 00:00〜23:59。年が無ければ今年。
   本文に期間が無ければ []。日・時刻の数字は本文に書いてあるものだけ。作らない。
 - timezone は本文の時刻が UTC か北京時間(BEIJING TIME、UTC+8)か。書いていなければ "UNKNOWN"。
-- reply には、どんな警報か(活動・場所・期間)を短くまとめ、「確かめてから『追加して公開』を押してください」と添える。"""
+- reply には、どんな警報か(活動・場所・期間)を短くまとめ、「確かめてから『追加して公開』を押してください」と添える。
+  期間は「参考」にある値(北京時間)をそのまま書く。自分で UTC から計算しない。
+- 英語版の決まった言い方(海事局の英語版と中国語版の組から):
+  IN AREA BOUNDED BY (THE LINES JOINING) A, B AND C = A、B、C诸点连线范围内 / WITHIN 2 NM RADIUS OF P = 以P为圆心、半径2海里 /
+  ENTERING PROHIBITED = 禁止驶入 / CAUTION ADVISED = 注意避让 / WIDE BERTH REQUESTED = 远离 /
+  DAILY = 每天 / 092320UTC = 9日23時20分(UTC) / FROM 10 TO 16 DEC = 12月10日至16日 / FROM NOW TO … = 今から… /
+  CANCEL ZJ430/26 = 撤销 ZJ430/26 / CANCEL THIS MSG AT … = …にこの警報を取り消す /
+  MILITARY MISSION=军事任务、MILITARY TRAINING=军事训练、MILITARY EXERCISES=军事训练(海南の実例)、MILITARY ACTIVITIES=军事活动、
+  GUN FIRING=实弹射击、ROCKET DEBRIS FALL=火箭残骸掉落、EQUIPMENT TEST=装备测试、SEA TRIAL=试航、TOWING=拖带作业。
+  度-分.分(20-26.31N)は「度-分」。秒ではない(21-36-20.59N のように3つあるときだけ度-分-秒)。"""
 
 
 def _period_ok(s, nums, months):
@@ -943,6 +987,27 @@ _EN_DTG_RE = re.compile(r"(?:FROM\s+)?(?<!\d)(\d{2})(\d{2})(\d{2})(?!\d)\s*" + _
 # 1日の中: (FROM) 0800 TO 1700 (BEIJING TIME|UTC) (ON) 12 DEC (2026)
 _EN_DAY_RE = re.compile(r"(?:FROM\s+)?(?<!\d)(\d{4})(?!\d)\s*" + _TZ_P + r"\s*(?:TO|TILL|UNTIL|-)\s*(?<!\d)(\d{4})(?!\d)\s*" + _TZ_P
                         + r"\s+(?:ON\s+)?(\d{1,2})\s+" + _MON_P + _YR_P, re.I)
+
+
+# 2026-12-10: 海事局の英語版の実例85件(dev/en_sample.py)から足した書き方
+_ORD = r"(?:ST|ND|RD|TH)?"
+_HM_TZ = r"(?<!\d)(\d{4})(?!\d)\s*" + _TZ_P
+# 1日に2つ以上の時間帯: 2100UTC TO 0200UTC AND 0700UTC TO 1000UTC DAILY FROM 5 DEC TO 8 DEC(LYG183/26)
+_EN_WINDOWS_DAILY_RE = re.compile(
+    r"((?:" + _HM_TZ + r"\s*(?:TO|TILL|UNTIL|-)\s*" + _HM_TZ + r"\s*(?:AND|,|，|;|；)?\s*)+?)"
+    r"\s*DAILY\s+(?:FROM\s+)?(\d{1,2})" + _ORD + r"\s*(?:" + _MON_P + r")?\s*(?:TO|THRU|THROUGH|-)\s*(\d{1,2})" + _ORD + r"\s+" + _MON_P + _YR_P, re.I)
+_EN_WIN_RE = re.compile(_HM_TZ + r"\s*(?:TO|TILL|UNTIL|-)\s*" + _HM_TZ, re.I)
+# 日時の組が「，」で続き、月が最後にだけある: FROM 080400UTC TO 081000UTC，082200UTC TO 091000UTC DEC(ZJ433/26)
+_DTG_P = r"(?<!\d)\d{6}(?!\d)\s*(?:UTC|GMT|Z)?"
+_EN_DTG_CHAIN_RE = re.compile(r"(?:FROM\s+)?((?:" + _DTG_P + r"\s*(?:TO|-)\s*" + _DTG_P + r"\s*(?:,|，|;|；|AND)\s*)+"
+                              + _DTG_P + r"\s*(?:TO|-)\s*" + _DTG_P + r")\s*" + _MON_P + _YR_P, re.I)
+_EN_DTG_PAIR_RE = re.compile(r"(?<!\d)(\d{2})(\d{2})(\d{2})(?!\d)\s*(UTC|GMT|Z)?\s*(?:TO|-)\s*(?<!\d)(\d{2})(\d{2})(\d{2})(?!\d)\s*(UTC|GMT|Z)?", re.I)
+# 時刻の無い日付の範囲(終日): FROM 10 TO 16 DEC / FROM 5 DEC TO 9 DEC / FROM 7 DEC. TO 9 DEC. / FROM 29 NOV TO 01 DEC /
+# DAILY FROM 26 TO 27 NOV / 24 HOURS DAILY FROM 6ST TO 31ST DEC 2026。海事局の中国語版(北京時間の日付)の訳なので、北京時間の終日とみなす。
+_EN_DATES_RE = re.compile(r"(?:24\s*HOURS\s+)?(?:DAILY\s+)?FROM\s+(\d{1,2})" + _ORD + r"\s*(?:" + _MON_P + r")?\s*(?:TO|THRU|THROUGH|-)\s*(\d{1,2})"
+                          + _ORD + r"\s+" + _MON_P + _YR_P + r"(?!\s*\d)", re.I)
+# FROM NOW TO 061600 UTC JAN 27(年が2桁)。始まりは本文の発布时间(無ければ今)
+_EN_NOW_RE = re.compile(r"FROM\s+NOW\s+(?:TO|TILL|UNTIL)\s+(\d{2})(\d{2})(\d{2})\s*" + _TZ_P + r"\s*" + _MON_P + r"(?:\s*,?\s*(\d{4}|\d{2})\b)?", re.I)
 
 
 def english_validity(text, now=None):
@@ -982,6 +1047,85 @@ def english_validity(text, now=None):
         out.append((a, b, raw))
         used.append(span)
 
+    for m in _EN_WINDOWS_DAILY_RE.finditer(u):
+        if not free(m):
+            continue
+        wins = [w for w in _EN_WIN_RE.finditer(m[1])]
+        if len(wins) < 2:
+            continue                                   # 1つだけなら下の _EN_DAILY_RE で読む
+        mon2 = _MON[m[9][:3]]
+        mon1 = _MON[m[7][:3]] if m[7] else mon2
+        d1, d2 = int(m[6]), int(m[8])
+        spans = []
+        overnight = any(int(w[3]) <= int(w[1]) for w in wins)
+        for w in wins:
+            o = off(w[2], w[4])
+            on = int(w[3]) <= int(w[1])
+            # 日をまたぐ時間帯があるときの「FROM 5 TO 8」は、またぐ時間帯が5日に始まり8日に終わる書き方(中国語版 云航警206/26 と一致)。
+            # またがない時間帯は翌日から。またぐ時間帯は最後の日には始まらない。
+            first = 1 if (overnight and not on) else 0
+            last = -1 if on else 0
+            y = int(m[10]) if m[10] else None
+            for yy in ([y] if y else [now.year - 1, now.year, now.year + 1]):
+                try:
+                    base1 = dt.datetime(yy - (1 if mon1 > mon2 else 0), mon1, d1)
+                    base2 = dt.datetime(yy, mon2, d2)
+                except ValueError:
+                    continue
+                days = (base2 - base1).days
+                if not 0 <= days <= 62:
+                    continue
+                for k in range(first, days + 1 + last):
+                    day = base1 + dt.timedelta(days=k)
+                    a = day.replace(hour=int(w[1][:2]), minute=int(w[1][2:]))
+                    b = day.replace(hour=int(w[3][:2]), minute=int(w[3][2:])) + (dt.timedelta(days=1) if on else dt.timedelta(0))
+                    spans.append((yy, (a - o).replace(tzinfo=dt.timezone.utc), (b - o).replace(tzinfo=dt.timezone.utc)))
+        if spans:
+            best = min({x[0] for x in spans}, key=lambda yy: abs(min(x[1] for x in spans if x[0] == yy) - now))
+            for _y, a, b in sorted(x for x in spans if x[0] == best):
+                out.append((a, b, f"{m[0].strip()}({a:%d日%H:%M}〜)"))
+            used.append((m.start(), m.end()))
+    for m in _EN_DTG_CHAIN_RE.finditer(u):
+        if not free(m):
+            continue
+        mon = _MON[m[2][:3]]
+        for pm in _EN_DTG_PAIR_RE.finditer(m[1]):
+            o = off(pm[4], pm[8])
+            cands = []
+            for y in years(m[3]):
+                try:
+                    b = mk(y, mon, int(pm[5]), int(pm[6]), int(pm[7]))
+                    a = mk(y, mon, int(pm[1]), int(pm[2]), int(pm[3]))
+                    if a > b:
+                        a = mk(y if mon > 1 else y - 1, mon - 1 or 12, int(pm[1]), int(pm[2]), int(pm[3]))
+                except ValueError:
+                    continue
+                cands.append(((a - o).replace(tzinfo=dt.timezone.utc), (b - o).replace(tzinfo=dt.timezone.utc)))
+            cands = [c for c in cands if c[0] < c[1]]
+            if cands:
+                a, b = min(cands, key=lambda c: abs(c[0] - now))
+                out.append((a, b, pm[0].strip() + " " + m[2]))
+        used.append((m.start(), m.end()))
+    for m in _EN_NOW_RE.finditer(u):
+        if not free(m):
+            continue
+        o = off(m[4])
+        yr = m[6]
+        yy = (2000 + int(yr) if len(yr) == 2 else int(yr)) if yr else None
+        pub = re.search(r"发布时间[:：]\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?", t)
+        if pub:
+            a = dt.datetime.fromisoformat(pub.group(1) + "T" + (pub.group(2) or "00:00").zfill(5)) - dt.timedelta(hours=8)
+        else:
+            a = now.replace(tzinfo=None)
+        for y in ([yy] if yy else [a.year, a.year + 1]):
+            try:
+                b = mk(y, _MON[m[5][:3]], int(m[1]), int(m[2]), int(m[3])) - o
+            except ValueError:
+                continue
+            if b > a:
+                out.append((a.replace(tzinfo=dt.timezone.utc), b.replace(tzinfo=dt.timezone.utc), m[0].strip() + ("(始まりは発布时间)" if pub else "(始まりは今)")))
+                used.append((m.start(), m.end()))
+                break
     for m in _EN_DAILY_RE.finditer(u):
         if not free(m):
             continue
@@ -1037,6 +1181,22 @@ def english_validity(text, now=None):
                 b += dt.timedelta(days=1)
             cands.append(((a - o).replace(tzinfo=dt.timezone.utc), (b - o).replace(tzinfo=dt.timezone.utc)))
         add(cands, m[0].strip(), (m.start(), m.end()))
+    if not out:
+        # 時刻の無い日付の範囲(終日、北京時間)。時刻付きの書き方が1つも無いときだけ
+        for m in _EN_DATES_RE.finditer(u):
+            mon2 = _MON[m[4][:3]]
+            mon1 = _MON[m[2][:3]] if m[2] else mon2
+            d1, d2 = int(m[1]), int(m[3])
+            cands = []
+            for y in years(m[5]):
+                try:
+                    a = dt.datetime(y - (1 if mon1 > mon2 else 0), mon1, d1)
+                    b = dt.datetime(y, mon2, d2) + dt.timedelta(days=1)
+                except ValueError:
+                    continue
+                h8 = dt.timedelta(hours=8)
+                cands.append(((a - h8).replace(tzinfo=dt.timezone.utc), (b - h8).replace(tzinfo=dt.timezone.utc)))
+            add(cands, m[0].strip() + "(時刻なし: 北京時間の終日とみなす)", (m.start(), m.end()))
     if not out:
         return None
     out.sort()
@@ -1151,7 +1311,7 @@ def propose_add(cand, ans, user_text, req, model="", now=None):
     import msa_scraper as M
     now = now or dt.datetime.now(dt.timezone.utc)
     validity = validity_from(cand["text"], user_text, ans, now)
-    item = build_add_item(cand, validity, (ans or {}).get("activity"), now, req, model)
+    item = build_add_item(cand, validity, activity_from(cand["text"], ans), now, req, model)
     feats = M.build_geojson({"k": item})["features"]
     after = []
     for f in feats:

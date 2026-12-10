@@ -648,6 +648,9 @@ _TIMEPART_RE = re.compile(
     # 「自」は時刻の前に付くことがある: 「9月22日、9月24日、9月29日，自0800时至1900时，在…」(辽航警399/26)
     r"^\s*[，,]?\s*(?:每天|每日)?\s*自?\s*(?:每天|每日)?\s*(\d{1,2}[:：]\d{2}|\d{1,4})时?(?:(\d{1,2})分)?\s*(?:[至\-－]\s*)?(次日|翌日)?\s*" + _TIME_TOK_END
 )
+_EXTRA_TIMEPART_RE = re.compile(
+    r"\s*(?:及|和|以及|、|，|,)\s*(?:每天|每日)?\s*(\d{1,2}[:：]\d{2}|\d{1,4})时(?:(\d{1,2})分)?\s*[至\-－]\s*(次日|翌日)?\s*" + _TIME_TOK_END
+)
 _LISTDATE_RE = re.compile(r"(\d{1,2})月(\d{1,2})日|(\d{1,2})日")
 
 
@@ -838,6 +841,21 @@ def extract_validity_periods(text, default_year=None):
             next_day_end = bool(tm.group(3))  # "至次日HHMM时" / "至翌日HHMM时"
             h2, mi2 = _parse_time_token(tm.group(4), tm.group(5))
             full_end = dp_end + tm.end()
+            # 2026-12-10: 「每日0500时至1000时及1500时至1800时」のように1日に2つ以上の時間帯があるもの(云航警206/26)。
+            # 従来は最初の時間帯だけ読み、終わりが早すぎた。続く時間帯も読み、始まりは一番早い時刻、終わりは一番遅い時刻にする。
+            pos = full_end
+            while True:
+                xm = _EXTRA_TIMEPART_RE.match(text, pos)
+                if not xm:
+                    break
+                xh1, xmi1 = _parse_time_token(xm.group(1), xm.group(2))
+                xnd = bool(xm.group(3))
+                xh2, xmi2 = _parse_time_token(xm.group(4), xm.group(5))
+                if (xh1, xmi1) < (h1, mi1):
+                    h1, mi1 = xh1, xmi1
+                if (xnd, xh2, xmi2) > (next_day_end, h2, mi2):
+                    next_day_end, h2, mi2 = xnd, xh2, xmi2
+                pos = full_end = xm.end()
 
         end_year, end_month, end_day = y1, mo1, d1
         if range_day:
