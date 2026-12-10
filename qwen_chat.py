@@ -154,12 +154,19 @@ def main(argv=None):
         idx = RS.load_index()          # AIP の索引(AIPDS_INDEX)。地点名・航空路を Qwen に渡す
         print(f"[chat] aip index {'yes' if idx else 'no'}")
         msa_state = _load(a.msa_state, key)
-        add = F.find_add_candidate(req.get("messages") or [], msa_state)
-        target = None if add else F.find_target(req.get("messages") or [], _load(a.notam_state, key), msa_state)
+        cancel = F.find_cancel_candidate(req.get("messages") or [], msa_state)
+        add = None if cancel else F.find_add_candidate(req.get("messages") or [], msa_state)
+        target = None if (add or cancel) else F.find_target(req.get("messages") or [], _load(a.notam_state, key), msa_state)
         user_text = "\n".join(str(m.get("content") or "") for m in req.get("messages") or [] if m.get("role") == "user")
         t0 = time.time()
         res = {"req": req_id, "model": Path(a.model).name, "at": at}
-        if add:
+        if cancel:
+            # 2026-12-10: 英語版の取り消し。答えは決まっているので、モデルを使わずに書く
+            print("[chat] cancel navwarn")
+            reply, prop = F.cancel_reply_and_proposal(cancel, req_id, Path(a.model).name)
+            if prop:
+                res["proposal"] = prop
+        elif add:
             print("[chat] add navwarn")
             reply = add_reply(a.model, messages, add, user_text, req_id, res, msa_state)
         elif target:

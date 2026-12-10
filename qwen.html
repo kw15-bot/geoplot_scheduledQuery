@@ -310,13 +310,14 @@ function preview(before, after){
 }
 function propCard(m, i){
   const p = m.proposal, add = p.kind === 'navwarn_add', hide = p.action === 'hide', unhide = p.action === 'unhide';
-  const label = add ? ['追加する案', '追加して公開'] : hide ? ['非表示にする案', '非表示にして公開'] : unhide ? ['表示に戻す案', '表示に戻して公開'] : ['直す案', '直して公開'];
+  const cancel = p.kind === 'navwarn_cancel';
+  const label = add ? ['追加する案', '追加して公開'] : cancel ? ['撤回済みにする案', '撤回済みにして公開'] : hide ? ['非表示にする案', '非表示にして公開'] : unhide ? ['表示に戻す案', '表示に戻して公開'] : ['直す案', '直して公開'];
   const st = m.propState === 'applied' ? '<div class="st">公開を頼みました(結果は下の返事)</div>'
     : m.propState === 'cancelled' ? '<div class="st">使わないことにしました</div>'
     : `<div class="acts"><button class="btn" type="button" data-apply="${i}"${chat.pending ? ' disabled' : ''}>${label[1]}</button><button class="btn sub" type="button" data-cancel="${i}">やめる</button></div>`;
   return `<div class="prop"><div class="t">${label[0]}: ${fmt(p.id)}(${p.kind === 'notam' ? 'NOTAM' : '航行警報'})</div>${preview(p.before || [], p.after || [])}`
     + (add ? `<div class="lg"><i style="background:#2f9e58"></i>追加する区域</div>`
-       : hide ? `<div class="lg"><i style="background:#9aa1a9"></i>非表示にする図形</div>`
+       : (hide || cancel) ? `<div class="lg"><i style="background:#9aa1a9"></i>${cancel ? '撤回する区域' : '非表示にする図形'}</div>`
        : unhide ? `<div class="lg"><i style="background:#2f9e58"></i>表示に戻す図形</div>`
            : `<div class="lg"><i style="background:#9aa1a9"></i>今の図形<i style="background:#2f9e58"></i>直した後</div>`)
     + `<div class="d">${(p.desc || []).map(fmt).join(' / ')}</div>${st}</div>`;
