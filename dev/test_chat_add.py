@@ -132,6 +132,28 @@ class ChatAddTest(unittest.TestCase):
         F.apply_to("navwarn", rec, parts, {})
         self.assertEqual(rec["group_validity"], [gv[1]])
 
+    def test_zj_style_number_and_lookback(self):
+        """2026-12-10 実例: 舟山海事局の英語版 ZJ434/26(中国語の番号に直せない番号・.jhtml の URL・UTC の期間)。"""
+        t = ("・ROCKET DEBRIS FALL—ZJ434/26\n来源：舟山海事局 文号：ZJ434/26 发布时间：2026-12-08 15:06\n"
+             "ZJ434/26 EAST CHINA SEA ROCKET DEBRIS FALL IN AREA BOUNDED BY THE LINES JOINING 30-34.68N 125-59.82E，"
+             "30-04.08N 126-51.3E，29-37.32N 126-30.18E，30-07.74N 125-38.82E AND 30-34.68N 125-59.82E （CGCS2000）"
+             "FROM 092320UTC TO 100021UTC DEC.ENTERING PROHIBITED.\n\nhttps://www.msa.gov.cn/81a946b0b5ea1acb.jhtml")
+        msgs = [{"role": "user", "content": t}, {"role": "assistant", "content": "…"}, {"role": "user", "content": "追加案を作成して"}]
+        c = F.find_add_candidate(msgs, {})
+        self.assertEqual((c["own_id"], c["bureau"], c["date"]), ("ZJ434/26", "舟山海事局", "2026-12-08"))
+        self.assertTrue(c["url"].endswith(".jhtml"))
+        now = dt.datetime(2026, 12, 10, 7, tzinfo=dt.timezone.utc)
+        prop = F.propose_add(c, {"activity": "火箭残骸坠落", "periods": [], "timezone": "UNKNOWN"}, t, "20261210070000-abcdef", "m", now)
+        state = {}
+        key, _ = F.merge_add(state, prop, now)
+        it = state[key]
+        self.assertEqual(it["validity"]["start"], "2026-12-09T23:20:00+00:00")
+        self.assertEqual(it["validity"]["end"], "2026-12-10T00:21:00+00:00")
+        self.assertEqual(F.find_target([{"role": "user", "content": "ZJ434/26 の形を直して"}], {}, state)[1], key)
+        # 収集の番号の取り直しでも番号が残る(見出しから中国語の番号は取れない)
+        self.assertIsNone(M.extract_own_id(it["title"]))
+        self.assertEqual(M.extract_own_id(it["title"]) or (it.get("own_id") if M._is_chat_added(it) else None), "ZJ434/26")
+
 
 if __name__ == "__main__":
     unittest.main()
