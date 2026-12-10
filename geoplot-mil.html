@@ -74,6 +74,16 @@ body{
 .app.mode-notam{display:grid;grid-template-columns:380px 1fr;}
 .app.mode-news{display:grid;grid-template-columns:1fr;}   /* v4.1.1: 報道は地図なし・一覧を全幅に */
 .app.mode-news .map-wrap{display:none;}
+/* v5.7.0: 「Qwen との会話」のパネル。広い画面は地図の右(地図はその分だけ狭くなる)、狭い画面は下半分 */
+.qwen-panel{position:fixed;top:0;right:0;bottom:0;width:420px;z-index:3000;background:#fff;border-left:1px solid #d0d0d6;
+  box-shadow:-6px 0 18px rgba(0,0,0,.25);display:none;}
+.qwen-panel iframe{width:100%;height:100%;border:0;display:block;background:#fff;}
+body.qwen-open .qwen-panel{display:block;}
+@media (min-width:1101px){ body.qwen-open .app{width:calc(100vw - 420px);} }
+@media (max-width:1100px){
+  .qwen-panel{top:auto;left:0;width:auto;height:55vh;border-left:0;border-top:1px solid #d0d0d6;box-shadow:0 -6px 18px rgba(0,0,0,.25);}
+  body.qwen-open .app{padding-bottom:55vh;}
+}
 @media (max-width:1100px){
   .app.mode-auto,.app.mode-manual,.app.mode-notam,.app.mode-news{grid-template-columns:1fr;}
   .app{grid-template-rows:52px auto 46vh auto; overflow-y:auto; height:auto; min-height:100vh;}
@@ -707,6 +717,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
   <div id="keyGateMsg"></div>
 </div>
 
+<div class="qwen-panel" id="qwenPanel" aria-label="Qwen との会話"></div>
 <div class="app" id="mainApp">
   <div class="header">
     <div class="brand"><span class="dot" id="brandDot"></span><span id="brandLabel">警報現況表示</span></div>
@@ -1077,7 +1088,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.6.1';
+const APP_VERSION = 'v5.7.0';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1188,6 +1199,7 @@ function pdfHideSelectors(){
 // v5.5.7: 目印はタグ・説明行をやめ、NOTAM 番号(見出し)を斜体にするだけにした(ユーザー指示)。マウスを載せると「AI が本文から読み取った図形」
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
+// v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
 // v5.5.9: 微博の写真の保存は公開から7日まで(30日→7日)。7日より前は「写真N枚(元の投稿で見る)」も出さない
 // v5.5.8: 航行警報も AI が補った区域(properties.ai_read、msa_ai_fix.py)は警報名を斜体にする(一覧カード・ポップアップ)
 // v5.5.4: 報道の翻訳を失敗しにくく(順に送る・送り直す・別の窓口)。失敗したらボタンに「翻訳できず・再試行」
@@ -1249,9 +1261,22 @@ $('#appVersion').textContent = APP_VERSION;
 // that hints this is clickable.
 // v5.6.0: OSA MAP(名前と暗い色の切り替え)をやめ、緑の点で「Qwen との会話」(qwen.html)を開く。
 // パスワードを入れ済みなら、そのページに引き継ぐ(sessionStorage。qwen.html が読んだらすぐ消す)
-$('#brandDot').addEventListener('click', ()=>{
-  try { if (viewerKey) sessionStorage.setItem('qwenKey', viewerKey); } catch(e){}
-  location.href = 'qwen.html';
+// v5.7.0: ページを切り替えず、右のパネル(狭い画面は下半分)に qwen.html?embed=1 を開く。地図を見ながら会話できる。
+// パネルは閉じても消さない(会話・返事待ちはそのまま)。開くたびに Qwen のパスワードを聞くのは qwen.html の側。
+function setQwenPanel(open){
+  const panel = $('#qwenPanel');
+  if (open && !panel.firstChild){
+    try { if (viewerKey) sessionStorage.setItem('qwenKey', viewerKey); } catch(e){}
+    const f = document.createElement('iframe');
+    f.src = 'qwen.html?embed=1'; f.title = 'Qwen との会話';
+    panel.appendChild(f);
+  }
+  document.body.classList.toggle('qwen-open', open);
+  setTimeout(()=>{ try { map.invalidateSize(); } catch(e){} }, 60);
+}
+$('#brandDot').addEventListener('click', ()=> setQwenPanel(!document.body.classList.contains('qwen-open')));
+window.addEventListener('message', ev => {
+  if (ev.origin === location.origin && ev.data && ev.data.qwen === 'close') setQwenPanel(false);
 });
 function esc(s){
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
