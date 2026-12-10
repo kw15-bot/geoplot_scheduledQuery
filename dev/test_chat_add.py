@@ -41,6 +41,9 @@ class ChatAddTest(unittest.TestCase):
         self.assertEqual(v["end"], "2026-12-12T09:00:00+00:00")
         with self.assertRaises(F.Rejected):          # 本文に無い日
             F.validity_from(c["text"], EN, {**ANS, "periods": [{"start": "2026-12-13 08:00", "end": "2026-12-13 17:00"}]}, NOW)
+        rng = EN.replace("ON 12 DEC", "DAILY FROM 12 TO 14 DEC")      # 範囲の間の日(13日)は使える
+        v = F.validity_from(rng, rng, {**ANS, "periods": [{"start": f"2026-12-{d} 08:00", "end": f"2026-12-{d} 17:00"} for d in (12, 13, 14)]}, NOW)
+        self.assertEqual((v["period_count"], v["end"]), (3, "2026-12-14T09:00:00+00:00"))
 
     def test_propose_and_merge_new(self):
         c = F.find_add_candidate(msgs(EN), {})
