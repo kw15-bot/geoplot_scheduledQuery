@@ -818,6 +818,9 @@ def validity_from(text, user_text, ans, now=None):
     src = f"{text}\n{user_text}"
     nums = {int(x) for x in re.findall(r"(?<!\d)(\d{1,4})(?!\d)", src)}
     nums |= {int(x[:2]) for x in re.findall(r"(?<!\d)(\d{4})(?!\d)", src)}
+    for a, b in re.findall(r"(?<![\d.])(\d{1,2})\s*(?:TO|THROUGH|THRU|-|–|~|〜|至|到)\s*(\d{1,2})(?![\d.])", src, re.I):
+        if 1 <= int(a) < int(b) <= 31:          # 「14 TO 16 DEC」「14日至16日」の間の日
+            nums |= set(range(int(a), int(b) + 1))
     months = {_MON[x.upper()[:3]] for x in re.findall(r"\b(JAN|FEB|MAR|APR|MAY|JUNE?|JULY?|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*\b", src, re.I)}
     months |= {int(x) for x in re.findall(r"(\d{1,2})\s*月", src)}
     tz = (ans or {}).get("timezone")
