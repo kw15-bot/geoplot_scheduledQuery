@@ -1088,7 +1088,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.7.3';
+const APP_VERSION = 'v5.7.4';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1200,6 +1200,7 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
+// v5.7.4 (2026-12-10): 区域の点を角度順に並べ替えるのは、書いてある順でつなぐと自己交差するときだけに(へこみのある区域がジグザグになっていた。粤航警808/26・646/26・辽航警404/26 等)
 // v5.7.3 (2026-12-10): 航行警報のPDFのファイル名も「航行警報_N items_日付.pdf」に(主に Chrome で使うので日本語名で問題なし。ユーザー指示)
 // v5.7.2 (2026-12-10): 先頭タブの表記を「NAVWAR」→「航行警報」(ユーザー指示)
 // v5.7.1: 会話で「地図から消して」と頼んで非表示にした警報(properties.hidden、chat_fix.py)は地図・一覧・通知に出さない
@@ -2551,7 +2552,29 @@ function renderCoordList(points){
 function orderRingPoints(points){
   const lat0 = points.reduce((s,p)=>s+p.lat, 0) / points.length;
   const lon0 = points.reduce((s,p)=>s+p.lon, 0) / points.length;
-  return points.slice().sort((a,b)=> Math.atan2(a.lat-lat0, a.lon-lon0) - Math.atan2(b.lat-lat0, b.lon-lon0));
+  const byAngle = points.slice().sort((a,b)=> Math.atan2(a.lat-lat0, a.lon-lon0) - Math.atan2(b.lat-lat0, b.lon-lon0));
+  // v5.7.4: 書いてある順でつないで自己交差しない(へこみのある区域)なら、書いてある順を使う(msa_scraper.py と同じ)
+  if (points.length >= 4 && !ringSelfIntersects(points) && !sameCycle(points, byAngle)) return points.slice();
+  return byAngle;
+}
+function sameCycle(a, b){
+  const n = a.length; if (n !== b.length) return false;
+  const seq = b.map(p => a.indexOf(p)); if (seq.includes(-1)) return false;
+  const k = seq[0];
+  return seq.every((v, i) => v === (k + i) % n) || seq.every((v, i) => v === ((k - i) % n + n) % n);
+}
+function ringSelfIntersects(points){
+  const P = points.map(p => [p.lon, p.lat]), n = P.length, E = 1e-12;
+  const orient = (a, b, c) => { const v = (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]); return Math.abs(v) < E ? 0 : (v > 0 ? 1 : -1); };
+  const onSeg = (a, b, c) => Math.min(a[0],b[0])-E <= c[0] && c[0] <= Math.max(a[0],b[0])+E && Math.min(a[1],b[1])-E <= c[1] && c[1] <= Math.max(a[1],b[1])+E;
+  const cross = (a, b, c, d) => { const o1 = orient(a,b,c), o2 = orient(a,b,d), o3 = orient(c,d,a), o4 = orient(c,d,b);
+    if (o1 !== o2 && o3 !== o4) return true;
+    return (o1 === 0 && onSeg(a,b,c)) || (o2 === 0 && onSeg(a,b,d)) || (o3 === 0 && onSeg(c,d,a)) || (o4 === 0 && onSeg(c,d,b)); };
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if ((j + 1) % n === i || j === (i + 1) % n) continue;
+    if (cross(P[i], P[(i+1)%n], P[j], P[(j+1)%n])) return true;
+  }
+  return false;
 }
 
 function plotOneGroupOnLayer(points, layerGroup, opts={}){
