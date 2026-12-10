@@ -114,6 +114,9 @@ class ChatFix(unittest.TestCase):
         feats = M.build_geojson({"k": it})["features"]
         self.assertTrue(feats and feats[0]["properties"].get("ai_read"))
         self.assertTrue(M._keep_ai_groups(it, NAV["groups"]))        # 読み取り直しても会話の図形を残す
+        self.assertTrue(M._keep_ai_groups(it, NAV["groups"], NAV["raw_text"] + "\n"))   # 本文が同じなら残す
+        self.assertFalse(M._keep_ai_groups(it, NAV["groups"], "北部湾，在以21-15.28N，109-32.68E为圆心，半径8千米的圆形水域。"))
+        self.assertEqual((it["ai"]["status"], it["ai"]["superseded_reason"]), ("superseded", "本文が更新された"))
 
 
 if __name__ == "__main__":
