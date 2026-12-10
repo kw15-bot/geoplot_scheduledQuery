@@ -107,6 +107,7 @@ def find_target(messages, active, state):
         t = str(m.get("content") or "")
         ids = [(_norm_id(g[1]), g[2]) for g in NAVWARN_RE.finditer(t)]
         ids += [(f"{_EN_PREFIX[g[1].upper()]}航警{g[2]}", g[3]) for g in _EN_ID_RE.finditer(t)]   # 英語版の番号
+        ids += [(f"{g[1]}{g[2]}", g[3]) for g in _GEN_ID_RE.finditer(t.upper())]                  # ZJ434/26 の形
         for base, yy in ids:
             want = (re.sub(r"\d.*", "", base), int(re.search(r"\d+", base)[0]))
             hits = [(k, it) for k, it in (state or {}).items() if it.get("own_id") and it.get("military")
@@ -765,7 +766,12 @@ _PREFIX_BUREAU = {"粤": "广东海事局", "琼": "海南海事局", "闽": "�
                   "桂": "广西海事局", "深": "深圳海事局", "云": "连云港海事局"}
 _EN_ID_RE = re.compile(r"\b(" + "|".join(sorted(_EN_PREFIX, key=len, reverse=True)) + r")\s*(?:HANG\s*JING|NAV(?:IGATION(?:AL)?)?\.?\s*WARNING|NAVWARN)"
                        r"\s*(?:NO\.?\s*)?(\d{1,4})\s*/\s*(\d{2})\b", re.I)
-_MSA_URL_RE = re.compile(r"https?://(?:www\.)?msa\.gov\.cn/\S+?\.html?(?:\?[^\s<>\"']*)?", re.I)
+_MSA_URL_RE = re.compile(r"https?://(?:www\.)?msa\.gov\.cn/[^\s<>\"']+", re.I)
+# 2026-12-10: 英語版の番号は「ZJ434/26」(舟山海事局など、頭が英字 2〜4 文字)の形もある。中国語の番号に直せないので、そのまま own_id にする
+_GEN_ID_RE = re.compile(r"(?<![A-Z0-9/])([A-Z]{2,4})\s?(\d{2,4})/(\d{2})(?![\d/])")
+_SRC_RE = re.compile(r"来源[:：]\s*([一-鿿]{2,8}海事局)")
+_PUB_RE = re.compile(r"发布时间[:：]\s*(\d{4}-\d{2}-\d{2})")
+ADD_LOOKBACK = 4                 # 「追加して」だけの発言なら、これだけ前の利用者の発言まで本文を探す
 ADD_MIN_CHARS = 40
 _MON = {m: i for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], 1)}
 
@@ -779,9 +785,16 @@ def find_add_candidate(messages, state):
     """新しい利用者の発言に、収集に無い(または軍事と判定されていない)航行警報の番号と座標があれば
     {"own_id", "text", "url", "existing_key"}。無ければ None。番号は英語(YUE HANG JING 0461/26 等)でも中国語でもよい。"""
     users = [m for m in messages if m.get("role") == "user"]
-    if not users:
-        return None
-    t = str(users[-1].get("content") or "")
+    for um in reversed(users[-ADD_LOOKBACK:]):
+        t = str(um.get("content") or "")
+        if parse_points(t) or _MSA_URL_RE.search(t):
+            c = _add_candidate_in(t, state)
+            if c is not None:
+                return c or None          # {} = 収集済み(軍事) → ふつうの直し
+    return None
+
+
+def _add_candidate_in(t, state):
     own = None
     m = NAVWARN_RE.search(t)
     if m and m[2]:
@@ -790,19 +803,25 @@ def find_add_candidate(messages, state):
         e = _EN_ID_RE.search(t)
         if e:
             own = f"{_EN_PREFIX[e[1].upper()]}航警{e[2]}/{e[3]}"
+        else:
+            g = _GEN_ID_RE.search(t.upper())
+            if g:
+                own = f"{g[1]}{g[2]}/{g[3]}"
     if not own:
         return None
     want = _int_id(own)
     hits = [(k, it) for k, it in (state or {}).items() if _int_id(it.get("own_id")) == want]
     if any(it.get("military") for _k, it in hits):
-        return None                     # 収集済み(軍事) → ふつうの直し(find_target)
+        return {}                       # 収集済み(軍事) → ふつうの直し(find_target)
     url = (_MSA_URL_RE.search(t) or [None])[0]
     if len(t) < ADD_MIN_CHARS and not url:
         return None
     existing = max(hits, key=lambda kv: str(kv[1].get("first_seen") or ""))[0] if hits else None
     # 本文として残すのは警報の文だけ(利用者の日本語の頼み=かなのある行と URL は除く)
     body = "\n".join(ln for ln in _MSA_URL_RE.sub("", t).splitlines() if not re.search(r"[ぁ-んァ-ヶ]", ln)).strip()
-    return {"own_id": own, "text": body or t, "url": url, "existing_key": existing}
+    src, pub = _SRC_RE.search(t), _PUB_RE.search(t)
+    return {"own_id": own, "text": body or t, "url": url, "existing_key": existing,
+            "bureau": src[1] if src else "", "date": pub[1] if pub else ""}
 
 
 def fetch_msa_text(url):
@@ -853,6 +872,39 @@ def _period_ok(s, nums, months):
     return dt.datetime(y, mo, d, h, mi)
 
 
+_EN_RANGE_RE = re.compile(r"FROM\s+(\d{2})(\d{2})(\d{2})\s*(UTC|Z)?\s+(?:TO|TILL|UNTIL)\s+(\d{2})(\d{2})(\d{2})\s*(UTC|Z)?\s+"
+                          r"(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?(?:\s+(\d{4}))?", re.I)
+
+
+def english_validity(text, now=None):
+    """英語版の決まった書き方「FROM 092320UTC TO 100021UTC DEC」(日・時・分)を読む(Qwen に頼らない)。
+    UTC と書いていなければ北京時間とみなす。年が無ければ、今に近い年。"""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    out = []
+    for m in _EN_RANGE_RE.finditer(str(text or "")):
+        mon = _MON[m[9].upper()[:3]]
+        utc = bool(m[4] or m[8])
+        off = dt.timedelta(0) if utc else dt.timedelta(hours=8)
+        best = None
+        for y in ([int(m[10])] if m[10] else [now.year - 1, now.year, now.year + 1]):
+            try:
+                a = dt.datetime(y, mon, int(m[1]), int(m[2]), int(m[3]))
+                b = dt.datetime(y, mon, int(m[5]), int(m[6]), int(m[7]))
+            except ValueError:
+                continue
+            if b < a:                   # 月をまたぐ(例 302300 TO 010100 → 次の月)
+                b = (b.replace(day=1) + dt.timedelta(days=32)).replace(day=int(m[5]))
+            a, b = (a - off).replace(tzinfo=dt.timezone.utc), (b - off).replace(tzinfo=dt.timezone.utc)
+            if best is None or abs(a - now) < abs(best[0] - now):
+                best = (a, b)
+        if best:
+            out.append((best[0], best[1], m[0]))
+    if not out:
+        return None
+    return {"start": min(x[0] for x in out).isoformat(), "end": max(x[1] for x in out).isoformat(),
+            "period_count": len(out), "raw": [x[2] for x in out]}
+
+
 def validity_from(text, user_text, ans, now=None):
     """有効期間: まず収集と同じ読み取り(中国語の本文ならこれで読める)、読めなければ Qwen の periods を本文の数字で確かめて使う。"""
     import msa_scraper as M
@@ -860,6 +912,9 @@ def validity_from(text, user_text, ans, now=None):
     if v:
         return {"start": v["start"].isoformat(), "end": v["end"].isoformat(), "period_count": len(v["periods"]),
                 "raw": [p["raw"] for p in v["periods"]]}
+    v = english_validity(text, now)
+    if v:
+        return v
     periods = (ans or {}).get("periods") or []
     if not periods:
         return None
@@ -901,8 +956,9 @@ def build_add_item(cand, validity, activity, now, req, model=""):
     pre = re.sub(r"航警.*", "", own)
     bj = dt.timezone(dt.timedelta(hours=8))
     item = {
-        "title": f"{act}(英文版)—{own}", "url": cand.get("url") or "", "date": now.astimezone(bj).strftime("%Y-%m-%d"),
-        "bureau": _PREFIX_BUREAU.get(pre, ""), "military": True, "own_id": own, "cancels": [], "revoked": False,
+        "title": f"{act}(英文版)—{own}", "url": cand.get("url") or "",
+        "date": cand.get("date") or now.astimezone(bj).strftime("%Y-%m-%d"),
+        "bureau": cand.get("bureau") or _PREFIX_BUREAU.get(pre, ""), "military": True, "own_id": own, "cancels": [], "revoked": False,
         "groups": groups, "points": [p for g in groups for p in g], "raw_text": text, "validity": validity,
         "detail_fetched": True, "detail_fail_count": 0, "detail_gave_up": False,
         "extraction_version": M.DETAIL_EXTRACTION_VERSION, "first_seen": now.isoformat(timespec="seconds"),
@@ -966,7 +1022,7 @@ def propose_add(cand, ans, user_text, req, model="", now=None):
             ("有効 " + v["start"][:16].replace("T", " ") + "〜" + v["end"][:16].replace("T", " ") + " UTC") if v else "有効期間は読み取れず",
             "中国語版の未判定分を軍事にする" if cand.get("existing_key") else "英語版から新しく追加"]
     return {"kind": "navwarn_add", "key": cand.get("existing_key") or "chat-en:" + cand["own_id"], "id": cand["own_id"],
-            "cand": {k: cand[k] for k in ("own_id", "text", "url", "existing_key")}, "validity": validity,
+            "cand": {k: cand.get(k) for k in ("own_id", "text", "url", "existing_key", "bureau", "date")}, "validity": validity,
             "activity": item["title"].split("(")[0], "req": req, "model": model,
             "at": now.isoformat(timespec="seconds"), "before": [], "after": [_round_ring(r) for r in after], "desc": desc}
 

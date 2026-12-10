@@ -1913,7 +1913,8 @@ def run_once(args, keywords):
     # derived from the title alone (no network needed), so this is cheap enough to just
     # redo every run rather than track yet another version stamp for it.
     for it in state.values():
-        it["own_id"] = extract_own_id(it.get("title", ""))
+        # 2026-12-10: 英語版から足した警報(ZJ434/26 のような英語の番号)は、見出しから取れなくても番号を残す
+        it["own_id"] = extract_own_id(it.get("title", "")) or (it.get("own_id") if _is_chat_added(it) else None)
         title_cancels = extract_cancelled_ids(it.get("title", ""), None, it.get("own_id"))
         # Keep anything already found from a body fetch (see the detail-fetch loop
         # below) -- this backfill only ever ADDS title-derived IDs, never removes body-
