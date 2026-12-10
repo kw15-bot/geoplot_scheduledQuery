@@ -546,6 +546,12 @@ select{
   .app-version{font-size:9px;margin-right:0;}
   .header .notif-bell{padding-left:2px;padding-right:2px;}
 }
+/* v5.8.5: スマホ横向き(PC と同じ横並び)のヘッダー。題名を大きく、タブを右寄せにして報道と版数の間を詰める(ユーザー指示) */
+@media (max-width:1100px) and (orientation:landscape) and (max-height:600px){
+  .brand{font-size:18px;flex:1;white-space:nowrap;}
+  .brand .dot{width:9px;height:9px;}
+  .header .header-spacer{flex:0 0 14px;}
+}
 @media (max-width:340px){ .app-version{display:none;} }   /* 幅320(初代 iPhone SE など)は版数を出さない */
 @media (max-width:380px){
   .brand{font-size:11px;letter-spacing:0;}
