@@ -95,11 +95,10 @@ def add_reply(model, messages, add, user_text, req_id, res, state=None):
     if dup and not add.get("existing_key"):
         # 2026-12-10: 番号が違っても同じ区域の警報(中国語版)が収集済みなら、足さない(二重に描かない)
         print("[chat] add: same area already collected")
-        k, it = dup[0]
-        msgs = [{"role": "system", "content": messages[0]["content"] + "\n\n" + facts
-                 + f"\n\nこの警報({add['own_id']})は、同じ区域の {it.get('own_id')} として収集済み。地図に足す必要は無い。"
-                 "そのことを、収集済みの番号と今の状態をそのまま書いて短く答える。"}] + messages[1:]
-        return answer(model, msgs)
+        _k, it = dup[0]
+        # 答えは決まっているので、モデルを使わずに書く(番号・状態を確実に入れる。速い)
+        return (f"{add['own_id']} は、同じ区域の {it.get('own_id')}(中国語版「{it.get('title')}」)として収集済みです"
+                f"(今は{F._status_ja(it, dt.datetime.now(dt.timezone.utc))})。地図に足す必要はありません。\n\n" + facts)
     ctx = facts + "\n\n" + (f"足したい警報: {add['own_id']}(" + ("中国語版は収集済みだが軍事と判定されていない" if add.get("existing_key")
            else "収集していない") + f")\n今日: {dt.datetime.now(dt.timezone.utc):%Y-%m-%d}\n本文:\n" + add["text"][:4000])
     msgs = [{"role": "system", "content": messages[0]["content"] + "\n\n" + ctx + "\n" + F.ADD_RULES}] + messages[1:]

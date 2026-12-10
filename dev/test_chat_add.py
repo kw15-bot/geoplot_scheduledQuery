@@ -179,8 +179,8 @@ class ChatAddTest(unittest.TestCase):
             Q.main(["--model", "m.gguf", "--out", str(out), "--msa-state", str(sp)])
             res = json.loads(data_crypt.decrypt_bytes(out.read_bytes(), "k"))
         self.assertNotIn("proposal", res)
-        self.assertNotIn("schema", m.call_args.kwargs)
-        self.assertIn("粤航警999/26", m.call_args.args[1][0]["content"])
+        self.assertFalse(m.called)                       # 決まった答え(モデルを使わない)
+        self.assertIn("粤航警999/26", res["reply"])
 
 
 if __name__ == "__main__":
