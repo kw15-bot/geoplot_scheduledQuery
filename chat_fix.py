@@ -1580,3 +1580,91 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# ----------------------------------------------------------------------------- 本文だけ貼られたとき(2026-12-11)
+_STATUS_NOTAM_JA = {"active": "地図に表示中", "upcoming": "開始前(地図では Upcoming)", "expired": "期限切れ(地図では Archive)",
+                    "cancelled": "取り消し済み", "cancel-notice": "取り消しの NOTAM"}
+
+
+def is_plain_paste(messages):
+    """新しい利用者の発言が、警報の本文だけ(日本語の頼みが無い)か。そのときは決まった手順で状態を答える(モデルを使わない)。"""
+    last = next((str(m.get("content") or "") for m in reversed(messages or []) if m.get("role") == "user"), "")
+    return bool(last.strip()) and not re.search(r"[ぁ-んァ-ヶ]", last)
+
+
+def _span_ja(start, end):
+    bj = dt.timedelta(hours=8)
+    f = lambda x: f"{x:%m/%d %H:%M}"
+    return f"{f(start)}〜{f(end) if end else '(終わり未定)'} UTC(北京時間 {f(start + bj)}〜{f(end + bj) if end else ''})"
+
+
+def paste_summary(kind, rec, now=None):
+    """2026-12-11(ユーザー指示「航行警報と反応を揃えて」): 収集済みの警報の本文だけが貼られたときの返事。NOTAM も航行警報も同じ形で、
+    収集済みか・地図での状態・有効期間・図形(本文の座標どおりか)・点検のエラーを、決まった手順で書く。"""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    if kind == "notam":
+        name = rec.get("number")
+        status = "会話で非表示にしている" if is_hidden(kind, rec) else _STATUS_NOTAM_JA.get(C.status_of(rec, now), "")
+        extra = f"・{rec['ref_number']} を置き換え" if rec.get("type") == "R" and rec.get("ref_number") else ""
+        head = f"{name} は収集済みです({rec.get('icao_location') or rec.get('location') or ''}{extra})。今は{status}。"
+        s, e = C.parse_dt(rec.get("effective_start")), C.effective_end(rec)
+        span = _span_ja(s, e) if s else ""
+    else:
+        name = rec.get("own_id")
+        head = f"{name} は収集済みです(「{rec.get('title')}」)。今は{_status_ja(rec, now)}。"
+        v = rec.get("validity") or {}
+        try:
+            span = _span_ja(dt.datetime.fromisoformat(v["start"]), dt.datetime.fromisoformat(v["end"]) if v.get("end") else None)
+        except (KeyError, TypeError, ValueError):
+            span = ""
+    lines = [head]
+    lines.append(f"有効期間: {span}" if span else "有効期間: 読み取れていない(期間不明)")
+    rings = current_rings(kind, rec)
+    if not rings:
+        lines.append("図形: 地図に描けていません。区域を教えてもらえれば描く案を作ります")
+    else:
+        kinds = []
+        for r in rings:
+            kinds.append("線" if not _closed(r) else ("円・帯" if len(r) > 21 else f"{len(_uniq(r[:-1]))}角形"))
+        lines.append(f"図形: {len(rings)}つ({'・'.join(kinds)})")
+        body = _uniq(parse_points(re.sub(r"Q\)\s*\S+", "", text_of(kind, rec))))   # 2部に分かれた NOTAM の Q 行の点は除く
+        # 円・帯の頂点も含めて比べる。航空路の区間は AIP の航空路に沿って描くので、本文の点との一致は見ない
+        drawn = current_points(kind, rec) + ([(q[1], q[0]) for r in rings for q in r] if kind == "notam" else [])
+        if kind == "notam" and rec.get("geometry_source") == "route-segment":
+            lines.append("航空路の区間は、AIP の航空路に沿って描いています(地点名は AIP の座標)")
+        elif kind == "notam" and rec.get("geometry_source") == "qline-circle":
+            lines.append("本文から区域を読み取れなかったので、Q 行の中心と半径の円で描いています")
+        elif body and drawn:
+            # 本文の電話番号などを座標と読み違えたもの(図形から 100km 以上離れた点)は比べない
+            body = [b for b in body if any(_km(b, q) < 100 for q in drawn)]
+        if body and drawn and not (kind == "notam" and rec.get("geometry_source") in ("route-segment", "qline-circle")):
+            miss = [p for p in body if not any(abs(p[0] - q[0]) <= 3e-4 and abs(p[1] - q[1]) <= 3e-4 for q in drawn)   # 約30m
+                    and not any(_closed(r) and _inside(p, r) for r in rings)]                                  # 円の中心など
+            lines.append("本文の座標(" + f"{len(body)}点)は" + ("すべて図形に入っています" if not miss else
+                         f"{len(miss)}点が図形に入っていません: " + " / ".join(fmt_pt(*p) for p in miss[:6])))
+    iss = issues_of(kind, rec, now)
+    lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
+    lines.append("形や期間がおかしければ、正しい順番・期間を教えてください。直す案を作ります。")
+    return "\n".join(lines)
+
+
+def _inside(p, ring):
+    """点 (lat, lon) がリング([[lon, lat], ...])の内側か(偶奇法)。"""
+    y, x = p
+    ins = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            ins = not ins
+    return ins
+
+
+def notam_not_collected(messages, active):
+    """新しい利用者の発言にある NOTAM の番号のうち、収集に無いもの(最初の1つ)。無ければ None。"""
+    last = next((str(m.get("content") or "") for m in reversed(messages or []) if m.get("role") == "user"), "")
+    for g in NOTAM_RE.finditer(last.upper()):
+        num = g[1] + ("/" + g[2] if g[2] else "")
+        if not any(str(r.get("number") or "").split("/")[0] == g[1] for r in (active or {}).values()):
+            return num
+        return None
+    return None
