@@ -36,6 +36,8 @@ a{color:var(--accent-dark);}
 .top .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);flex:none;}
 .top h1{font-size:16px;margin:0;font-weight:600;flex:1;}
 .top button,.top a{font:inherit;font-size:13px;color:var(--dim);background:none;border:1px solid var(--line2);border-radius:999px;padding:3px 10px;text-decoration:none;cursor:pointer;}
+.top #closePanel{border:0;border-radius:6px;font-size:22px;line-height:1;padding:2px 6px;}
+.top #closePanel:hover{background:var(--line2);color:inherit;}
 .wrap{max-width:760px;margin:0 auto;padding:0 16px;}
 .card{max-width:420px;margin:12vh auto 0;padding:22px;border:1px solid var(--line);border-radius:12px;background:#fff;}
 .card h2{font-size:16px;margin:0 0 10px;}
@@ -84,7 +86,7 @@ body.embed .card{margin-top:24px;}
   <span class="dot"></span><h1>Qwen との会話</h1>
   <button type="button" id="newChat" class="hidden">新しい会話</button>
   <a href="geoplot-mil.html" id="toMap">地図へ</a>
-  <button type="button" id="closePanel" class="hidden" aria-label="閉じる">閉じる</button>
+  <button type="button" id="closePanel" class="hidden" aria-label="閉じる" title="閉じる">×</button>
 </div>
 
 <div class="wrap">
