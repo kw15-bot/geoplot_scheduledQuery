@@ -65,6 +65,7 @@ class ChatAddTest(unittest.TestCase):
         self.assertTrue(it["military"] and M.is_chinese_title(it["title"]))
         self.assertEqual(M.extract_own_id(it["title"]), "粤航警0461/26")
         self.assertEqual(it["bureau"], "广东海事局")
+        self.assertEqual(it["ai"]["issues"], ["英語版にしか出ていない(収集の対象外)"])
         self.assertTrue(M._is_chat_added(it))
         feats = M.build_geojson(state)["features"]
         self.assertEqual(feats[0]["properties"]["kind"], "area")
@@ -85,6 +86,7 @@ class ChatAddTest(unittest.TestCase):
         it = st["u"]
         self.assertTrue(it["military"])
         self.assertEqual(it["military_by"], "chat")
+        self.assertEqual(it["ai"]["issues"], ["中国語版は収集済みだが軍事判定から漏れていた"])
         self.assertEqual(len(it["groups"]), 1)
         # 中国語の本文から座標が読めないうちは残し、読めたらそちらを使う
         self.assertTrue(M._keep_ai_groups(it, [], "中文"))
