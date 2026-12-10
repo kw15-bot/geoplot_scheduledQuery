@@ -1089,6 +1089,131 @@ def propose_add(cand, ans, user_text, req, model="", now=None):
             "at": now.isoformat(timespec="seconds"), "before": [], "after": [_round_ring(r) for r in after], "desc": desc}
 
 
+# ----------------------------------------------------------------------------- 英語版の取り消し(CANCEL)
+# 2026-12-10(ユーザー指示): 英語版の取り消し(例「ZJ431/26 EAST CHINA SEA CANCEL ZJ430/26.」)を貼ったら、対象を撤回済みにする。
+# 取り消しの記事そのものを state に足す(キー "chat-en:<番号>"、manual.source="chat-en"、military=False、cancels=[対象の own_id])。
+# こうすると収集(msa_scraper.run_once)の撤回の突き合わせ(cancels ↔ own_id)が毎回同じ結果を出し、撤回が消えない。
+# 対象の見つけ方: own_id が同じ警報(会話で足した英語版や、中国語の番号で書かれたもの)。英語の番号で中国語版が別の番号のときは、
+# 対象の本文(座標入り)が会話にあれば区域で突き合わせる(same_area)。見つからなければ、対象の本文を貼るように頼む。
+_CANCEL_RE = re.compile(r"\bCANCEL(?:LED)?\b\s+((?:[A-Z]{2,4}\s?\d{2,4}/\d{2}|[A-Z]+\s*HANG\s*JING\s*\d{1,4}/\d{2})"
+                        r"(?:\s*(?:,|，|、|AND|&)\s*(?:[A-Z]{2,4}\s?\d{2,4}/\d{2}|[A-Z]+\s*HANG\s*JING\s*\d{1,4}/\d{2}))*)", re.I)
+
+
+def _ids_in(t):
+    """文の中の警報の番号(英語・中国語)を own_id の形で、出てきた順に。"""
+    out = []
+    for m in NAVWARN_RE.finditer(t):
+        if m[2]:
+            out.append(_norm_id(m[1]) + "/" + m[2])
+    u = t.upper()
+    for m in _EN_ID_RE.finditer(u):
+        out.append(f"{_EN_PREFIX[m[1].upper()]}航警{m[2]}/{m[3]}")
+    for m in _GEN_ID_RE.finditer(u):
+        out.append(f"{m[1]}{m[2]}/{m[3]}")
+    return list(dict.fromkeys(out))
+
+
+def find_cancel_candidate(messages, state):
+    """直近の利用者の発言に英語版の取り消しがあれば {"own_id", "text", "targets": [{"id", "key", "item"|None}], ...}。"""
+    users = [m for m in messages if m.get("role") == "user"][-ADD_LOOKBACK:]
+    for um in reversed(users):
+        t = str(um.get("content") or "")
+        m = _CANCEL_RE.search(t.upper())
+        if not m:
+            continue
+        targets_ids = _ids_in(m[1])
+        own = next((i for i in _ids_in(t) if i not in targets_ids), None)
+        if not own or not targets_ids:
+            continue
+        targets = []
+        for tid in targets_ids:
+            want = _int_id(tid)
+            hits = [(k, it) for k, it in (state or {}).items() if _int_id(it.get("own_id")) == want and it.get("military")]
+            if not hits:     # 対象の本文が会話にあれば、区域で中国語版を探す
+                for om in users:
+                    ot = str(om.get("content") or "")
+                    if om is not um and tid in _ids_in(ot) and parse_points(ot):
+                        hits = same_area(ot, state)
+                        if hits:
+                            break
+            k, it = max(hits, key=lambda kv: str(kv[1].get("first_seen") or "")) if hits else (None, None)
+            targets.append({"id": tid, "key": k, "item": it})
+        body = "\n".join(ln for ln in _MSA_URL_RE.sub("", t).splitlines() if not re.search(r"[ぁ-んァ-ヶ]", ln)).strip()
+        src, pub = _SRC_RE.search(t), _PUB_RE.search(t)
+        return {"own_id": own, "text": body or t, "url": (_MSA_URL_RE.search(t) or [None])[0], "targets": targets,
+                "bureau": src[1] if src else "", "date": pub[1] if pub else ""}
+    return None
+
+
+def cancel_reply_and_proposal(cand, req, model="", now=None):
+    """取り消しの返事(決まった文)と案。案が無ければ None。"""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    lines, ok, before = [], [], []
+    for t in cand["targets"]:
+        it = t["item"]
+        if it is None:
+            lines.append(f"- {t['id']}: 収集した警報に見つかりません。{t['id']} の本文(座標の入ったもの)も貼ってください(区域で中国語版を探します)。")
+        elif it.get("revoked"):
+            lines.append(f"- {t['id']}: {it.get('own_id')} はもう撤回済みです({'、'.join(it.get('revoked_by') or [])})。")
+        else:
+            same = "" if _int_id(it.get("own_id")) == _int_id(t["id"]) else f"(中国語版 {it.get('own_id')}「{it.get('title')}」)"
+            lines.append(f"- {t['id']}{same}: 撤回済みにします。")
+            ok.append(t)
+            g = {"type": "FeatureCollection", "features": []}
+            try:
+                import msa_scraper as M
+                g = M.build_geojson({"k": {**it, "military": True}})
+            except Exception:  # noqa: BLE001
+                pass
+            for f in g["features"]:
+                geo = f.get("geometry") or {}
+                if geo.get("type") == "Polygon":
+                    before.append(_round_ring(geo["coordinates"][0]))
+                elif geo.get("type") == "LineString":
+                    before.append(_round_ring(geo["coordinates"]))
+    head = f"{cand['own_id']} は {'、'.join(t['id'] for t in cand['targets'])} の取り消しです。"
+    reply = head + "\n" + "\n".join(lines)
+    if not ok:
+        return reply, None
+    reply += "\n確かめてから「撤回済みにして公開」を押してください。"
+    prop = {"kind": "navwarn_cancel", "key": "chat-en:" + cand["own_id"], "id": cand["own_id"],
+            "cand": {k: cand.get(k) for k in ("own_id", "text", "url", "bureau", "date")},
+            "targets": [{"id": t["id"], "key": t["key"], "own_id": t["item"].get("own_id")} for t in ok],
+            "req": req, "model": model, "at": now.isoformat(timespec="seconds"), "before": before, "after": [],
+            "desc": [f"{t['item'].get('own_id')} を撤回済みにする" for t in ok]}
+    return reply, prop
+
+
+def merge_cancel(state, prop, now):
+    """取り消しの案を state に当てる。(key, 説明)。"""
+    import msa_scraper as M
+    key = prop["key"]
+    if (state.get(key, {}).get("manual") or {}).get("chat_req") == prop["req"]:
+        return key, None
+    own_ids = []
+    for t in prop["targets"]:
+        it = state.get(t["key"])
+        if it is None or it.get("own_id") != t["own_id"]:
+            raise Rejected(f"{t['own_id']} が今のデータに無い")
+        own_ids.append(it["own_id"])
+    c = prop["cand"]
+    bj = dt.timezone(dt.timedelta(hours=8))
+    state[key] = {
+        "title": f"撤销(英文版)—{c['own_id']}", "url": c.get("url") or "",
+        "date": c.get("date") or now.astimezone(bj).strftime("%Y-%m-%d"), "bureau": c.get("bureau") or "",
+        "military": False, "own_id": c["own_id"], "cancels": sorted(own_ids), "revoked": False,
+        "groups": [], "points": [], "raw_text": c["text"], "validity": None,
+        "detail_fetched": True, "detail_fail_count": 0, "detail_gave_up": False,
+        "extraction_version": M.DETAIL_EXTRACTION_VERSION, "first_seen": now.isoformat(timespec="seconds"),
+        "manual": {"source": "chat-en", "chat_req": prop["req"], "model": prop.get("model", ""), "at": now.isoformat(timespec="seconds")},
+    }
+    for t in prop["targets"]:      # 収集の突き合わせと同じ結果をすぐに書く(次の収集でも同じになる)
+        it = state[t["key"]]
+        it["revoked"] = True
+        it["revoked_by"] = sorted(set(it.get("revoked_by") or []) | {c["own_id"]})
+    return key, f"{'、'.join(own_ids)} を撤回済みにしました"
+
+
 # ----------------------------------------------------------------------------- data ブランチに当てる
 FILES = {"notam": ("notam_out/state_active.json", "notam_out/notam_cn.geojson"),
          "navwarn": ("msa_out/state.json", "msa_out/military.geojson")}
@@ -1106,7 +1231,7 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
     if now - at > PROPOSAL_TTL:
         raise Rejected("案が古い(48時間より前)。もう一度頼んでください")
     adding = prop["kind"] == "navwarn_add"
-    kind = "navwarn" if adding else prop["kind"]
+    kind = "navwarn" if prop["kind"] in ("navwarn_add", "navwarn_cancel") else prop["kind"]
     w = Path(worktree)
     st_path, gj_path = FILES[kind]
     for attempt in range(6):
@@ -1114,7 +1239,11 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
             _git(w, "fetch", "-q", "origin", "data")
             _git(w, "reset", "-q", "--hard", "FETCH_HEAD")
         state = json.loads(data_crypt.decrypt_bytes((w / (st_path + ".enc")).read_bytes(), key))
-        if adding:
+        if prop["kind"] == "navwarn_cancel":
+            _k, done = merge_cancel(state, prop, now)
+            if done is None:
+                return "この案はもう当ててあります"
+        elif adding:
             _k, done = merge_add(state, prop, now)
             if done is None:
                 return "この案はもう当ててあります"
@@ -1156,11 +1285,12 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
             gj_text = json.dumps(M.build_geojson(state), ensure_ascii=False, indent=2)
         (w / (st_path + ".enc")).write_bytes(data_crypt.encrypt_bytes(st_text.encode("utf-8"), key))
         (w / (gj_path + ".enc")).write_bytes(data_crypt.encrypt_bytes(gj_text.encode("utf-8"), key))
-        verb = "追加" if adding else {"hide": "非表示に", "unhide": "表示に戻"}.get(prop.get("action"), "直")
+        verb = "追加" if adding else "撤回済みに" if prop["kind"] == "navwarn_cancel" else \
+            {"hide": "非表示に", "unhide": "表示に戻"}.get(prop.get("action"), "直")
         if not push:
             return f"{prop['id']} を{verb}しました"
         _git(w, "add", st_path + ".enc", gj_path + ".enc")
-        _git(w, "commit", "-q", "-m", f"Chat {'add' if adding else prop.get('action') or 'fix'} {prop['id']} ({apply_req}) [skip ci]")
+        _git(w, "commit", "-q", "-m", f"Chat {'add' if adding else 'cancel' if prop['kind'] == 'navwarn_cancel' else prop.get('action') or 'fix'} {prop['id']} ({apply_req}) [skip ci]")
         r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
         if r.returncode == 0:
             return f"{prop['id']} を{verb}して公開しました(地図に反映されるまで最大10分ほど)"
