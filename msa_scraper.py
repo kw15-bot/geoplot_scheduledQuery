@@ -1660,6 +1660,12 @@ def _order_ring_points(points):
     return sorted(points, key=lambda p: math.atan2(p["lat"] - lat0, p["lon"] - lon0))
 
 
+def _is_chat_added(item):
+    """2026-12-10: 会話(qwen.html)で英語版の本文から足した警報(chat_fix.merge_add)。海事局の中国語の一覧には無いので、
+    一覧消失の検知・本文の取り直し・英語版の掃除の対象にしない。"""
+    return (item.get("manual") or {}).get("source") == "chat-en"
+
+
 def _keep_ai_groups(item, new_groups, new_text=None):
     """2026-12-07: AI が補った区域(item["ai"]["status"] == "accepted"、msa_ai_fix.py)を残すか。
     読み取り直した new_groups にまだ形の問題(msa_check の SHAPE_ISSUE_WORDS)があるなら残す(True)。
@@ -1667,6 +1673,12 @@ def _keep_ai_groups(item, new_groups, new_text=None):
     ai = item.get("ai") or {}
     if ai.get("status") != "accepted":
         return False
+    if ai.get("source") == "chat-en":
+        # 2026-12-10: 英語版の本文で区域を足した、中国語版の警報。中国語の本文から座標が読めたらそちらを使う
+        if new_groups:
+            item["ai"] = {**ai, "status": "superseded", "superseded_reason": "中国語版の本文から読めた"}
+            return False
+        return True
     if new_text is not None and " ".join(str(new_text).split()) != " ".join(str(item.get("raw_text") or "").split()):
         # 2026-12-10: 海事局が同じ記事の本文を出し直した(訂正)なら、AI・会話の図形は捨てて新しい本文の読み取りを使う
         item["ai"] = {**ai, "status": "superseded", "superseded_reason": "本文が更新された"}
@@ -1690,9 +1702,14 @@ def build_geojson(state):
     # means two runs adding different new articles touch different parts of the file
     # instead of both appending at the very end, which avoids spurious git merge
     # conflicts on military.geojson (see save_state()'s comment for the full story).
+    _nid = lambda x: re.sub(r"航警0+(?=\d)", "航警", x or "")
+    official = {_nid(item.get("own_id")) for item in state.values()
+                if item.get("military") and item.get("own_id") and not _is_chat_added(item)}
     for key, item in sorted(state.items()):
         if not item.get("military"):
             continue
+        if _is_chat_added(item) and _nid(item.get("own_id")) in official:
+            continue        # 2026-12-10: 英語版から足した警報は、中国語版が軍事として収集されたらそちらを使う
         if item.get("own_id") in MANUALLY_EXCLUDED_OWN_IDS:
             continue
         groups = item.get("groups") or []
@@ -1874,7 +1891,7 @@ def run_once(args, keywords):
 
     # one-time cleanup: earlier versions of this script kept both the Chinese and
     # English list entries for the same warning; purge any English-only leftovers.
-    english_leftovers = [u for u, it in state.items() if not is_chinese_title(it.get("title", ""))]
+    english_leftovers = [u for u, it in state.items() if not is_chinese_title(it.get("title", "")) and not _is_chat_added(it)]
     if english_leftovers:
         for u in english_leftovers:
             del state[u]
@@ -1972,7 +1989,7 @@ def run_once(args, keywords):
             now_utc = datetime.now(timezone.utc)
             verify_candidates = [
                 (key, st_it) for key, st_it in state.items()
-                if st_it.get("bureau") == b["name"] and st_it.get("military")
+                if st_it.get("bureau") == b["name"] and st_it.get("military") and not _is_chat_added(st_it)
                 and not st_it.get("revoked") and not st_it.get("list_missing")
                 and _still_relevant_for_missing_check(st_it, now_utc)
             ]
@@ -2022,7 +2039,7 @@ def run_once(args, keywords):
                 newly_missing = []
                 reappeared = []
                 for key, st_it in state.items():
-                    if st_it.get("bureau") != b["name"] or not st_it.get("military"):
+                    if st_it.get("bureau") != b["name"] or not st_it.get("military") or _is_chat_added(st_it):
                         continue
                     if st_it.get("revoked"):
                         continue
@@ -2110,7 +2127,7 @@ def run_once(args, keywords):
     # result predates the current extraction logic (see DETAIL_EXTRACTION_VERSION above).
     # Also fetch cancellation notices per _cancellation_worth_fetching() above, even when
     # they're not themselves a military match.
-    all_to_fetch = [u for u, it in state.items() if
+    all_to_fetch = [u for u, it in state.items() if not _is_chat_added(it) and
                      (it.get("military") or _cancellation_worth_fetching(it)) and
                      (not it.get("detail_fetched") or it.get("extraction_version") != DETAIL_EXTRACTION_VERSION)
                      and it.get("detail_fail_count", 0) < DETAIL_GIVE_UP_THRESHOLD]
@@ -2183,13 +2200,16 @@ def run_once(args, keywords):
     # already sitting in state needs to pick up a revocation posted after it was first
     # fetched. Whichever item(s) list a given own_id get recorded so the UI can show
     # what revoked it, not just that it was revoked.
+    # 2026-12-10: 番号の頭の 0 の有無(粤航警0461/26 と 粤航警461/26)は同じ警報として突き合わせる
+    # (英語版から足した警報の番号は英語版の書き方になるため)。
+    _nid = lambda x: re.sub(r"航警0+(?=\d)", "航警", x or "")
     revoked_by = {}
     for it in state.values():
         revoker = it.get("own_id") or it.get("title", "")
         for target_id in it.get("cancels", []):
-            revoked_by.setdefault(target_id, []).append(revoker)
+            revoked_by.setdefault(_nid(target_id), []).append(revoker)
     for it in state.values():
-        oid = it.get("own_id")
+        oid = _nid(it.get("own_id"))
         if oid and oid in revoked_by:
             it["revoked"] = True
             it["revoked_by"] = revoked_by[oid]

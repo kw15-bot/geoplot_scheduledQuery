@@ -80,6 +80,41 @@ def with_target(messages, ctx):
     return [sys_msg] + ex + messages[1:]
 
 
+def add_reply(model, messages, add, user_text, req_id, res):
+    """英語版にしか出ていない航行警報を足す(chat_fix.find_add_candidate)。返事の文。案は res["proposal"] に。"""
+    import chat_fix as F
+    if add.get("url") and not F.parse_points(add["text"]):
+        body = F.fetch_msa_text(add["url"])          # URL だけ貼られたとき: 記事を読む(取れないこともある)
+        print(f"[chat] fetched article chars {len(body)}")
+        if body:
+            add = {**add, "text": body + "\n" + add["text"]}
+    ctx = (f"足したい警報: {add['own_id']}(" + ("中国語版は収集済みだが軍事と判定されていない" if add.get("existing_key")
+           else "収集していない") + f")\n今日: {dt.datetime.now(dt.timezone.utc):%Y-%m-%d}\n本文:\n" + add["text"][:4000])
+    msgs = [{"role": "system", "content": messages[0]["content"] + "\n\n" + ctx + "\n" + F.ADD_RULES}] + messages[1:]
+    raw = answer(model, msgs, schema=F.ADD_SCHEMA)
+    try:
+        ans = json.loads(raw)
+    except ValueError:
+        ans = {"reply": raw, "activity": "", "periods": [], "timezone": "UNKNOWN"}
+    reply = str(ans.get("reply") or "")
+    try:
+        res["proposal"] = F.propose_add(add, ans, user_text, req_id, Path(model).name)
+        print("[chat] add proposal ok")
+    except F.Rejected as ex:
+        if "期間" in str(ex) or "日付" in str(ex) or "時刻" in str(ex) or "月" in str(ex):
+            # 期間だけが確かめられないときは、期間なし(期間不明)で案を出す
+            res["rejected_periods"] = ans.get("periods")
+            try:
+                res["proposal"] = F.propose_add(add, {**ans, "periods": []}, user_text, req_id, Path(model).name)
+                reply += f"\n\n(有効期間は確かめられなかったので、期間不明として足す案です: {ex})"
+            except F.Rejected as ex2:
+                reply += f"\n\n(地図に足せません: {ex2})"
+        else:
+            reply += f"\n\n(地図に足せません: {ex})"
+            print("[chat] add rejected")
+    return reply
+
+
 def _load(path, key):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -107,11 +142,16 @@ def main(argv=None):
         import notam_route_segments as RS
         idx = RS.load_index()          # AIP の索引(AIPDS_INDEX)。地点名・航空路を Qwen に渡す
         print(f"[chat] aip index {'yes' if idx else 'no'}")
-        target = F.find_target(req.get("messages") or [], _load(a.notam_state, key), _load(a.msa_state, key))
+        msa_state = _load(a.msa_state, key)
+        add = F.find_add_candidate(req.get("messages") or [], msa_state)
+        target = None if add else F.find_target(req.get("messages") or [], _load(a.notam_state, key), msa_state)
         user_text = "\n".join(str(m.get("content") or "") for m in req.get("messages") or [] if m.get("role") == "user")
         t0 = time.time()
         res = {"req": req_id, "model": Path(a.model).name, "at": at}
-        if target:
+        if add:
+            print("[chat] add navwarn")
+            reply = add_reply(a.model, messages, add, user_text, req_id, res)
+        elif target:
             kind, tkey, rec = target
             print(f"[chat] target {kind}")
             aip = F.aip_knowledge(kind, rec, user_text, idx)

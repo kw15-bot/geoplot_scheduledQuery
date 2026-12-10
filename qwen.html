@@ -253,12 +253,13 @@ function preview(before, after){
     + '</svg>';
 }
 function propCard(m, i){
-  const p = m.proposal;
+  const p = m.proposal, add = p.kind === 'navwarn_add';
   const st = m.propState === 'applied' ? '<div class="st">公開を頼みました(結果は下の返事)</div>'
     : m.propState === 'cancelled' ? '<div class="st">使わないことにしました</div>'
-    : `<div class="acts"><button class="btn" type="button" data-apply="${i}"${chat.pending ? ' disabled' : ''}>直して公開</button><button class="btn sub" type="button" data-cancel="${i}">やめる</button></div>`;
-  return `<div class="prop"><div class="t">直す案: ${fmt(p.id)}(${p.kind === 'notam' ? 'NOTAM' : '航行警報'})</div>${preview(p.before || [], p.after || [])}`
-    + `<div class="lg"><i style="background:#9aa1a9"></i>今の図形<i style="background:#2f9e58"></i>直した後</div>`
+    : `<div class="acts"><button class="btn" type="button" data-apply="${i}"${chat.pending ? ' disabled' : ''}>${add ? '追加して公開' : '直して公開'}</button><button class="btn sub" type="button" data-cancel="${i}">やめる</button></div>`;
+  return `<div class="prop"><div class="t">${add ? '追加する案' : '直す案'}: ${fmt(p.id)}(${p.kind === 'notam' ? 'NOTAM' : '航行警報'})</div>${preview(p.before || [], p.after || [])}`
+    + (add ? `<div class="lg"><i style="background:#2f9e58"></i>追加する区域</div>`
+           : `<div class="lg"><i style="background:#9aa1a9"></i>今の図形<i style="background:#2f9e58"></i>直した後</div>`)
     + `<div class="d">${(p.desc || []).map(fmt).join(' / ')}</div>${st}</div>`;
 }
 $('#log').addEventListener('click', async ev => {
@@ -285,7 +286,7 @@ function draw(waitText){
   const html = chat.messages.map((m, i) => m.role === 'assistant'
     ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">Qwen${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}${m.proposal ? propCard(m, i) : ''}</div></div>`
     : `<div class="m user"><div class="b">${fmt(m.content)}</div></div>`).join('');
-  log.innerHTML = (html || '<div class="empty">Qwen(7B)に話しかけてみてください。返事は数分かかります。<br>警報の番号(例 A1234/26、辽航警480/26)を書いて「ここがおかしい、こう直して」と伝えると、<br>その警報の図形だけを直す案を出します。確かめてから「直して公開」で地図に反映されます。</div>')
+  log.innerHTML = (html || '<div class="empty">Qwen(7B)に話しかけてみてください。返事は数分かかります。<br>警報の番号(例 A1234/26、辽航警480/26)を書いて「ここがおかしい、こう直して」と伝えると、<br>その警報の図形だけを直す案を出します。確かめてから「直して公開」で地図に反映されます。<br>英語版にしか出ていない航行警報は、番号と座標の入った英語の本文を貼って「追加して」と伝えると、地図に足す案を出します。</div>')
     + (chat.pending ? `<div class="wait"><span class="spin"></span><span id="waitText">${fmt(waitText || '送りました…')}</span></div>` : '');
   $('#sendBtn').disabled = !!chat.pending;
   window.scrollTo(0, document.body.scrollHeight);
