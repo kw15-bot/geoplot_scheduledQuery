@@ -41,7 +41,11 @@ def main():
             if len(out) >= a.max:
                 break
             try:
-                html = M.fetch(s, it["url"], delay=a.delay, expect_url_contains=M._canonical_article_key(it["url"]), referer=b["url"])
+                # 英語版は短い .jhtml へ飛ばされることがある。飛び先は受け入れ、そのページに一覧のタイトルがあるかで本人か確かめる
+                html = M.fetch(s, it["url"], delay=a.delay, referer=b["url"])
+                key = re.sub(r"\s+", " ", it["title"])[:25]
+                if key and key not in re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)):
+                    raise RuntimeError("landed on a page without the listed title")
                 text = M.extract_article_body(html)
             except Exception as e:  # noqa: BLE001
                 print(f"{b['id']} detail failed {type(e).__name__}: {str(e).split('?')[0][:120]}")
