@@ -1660,12 +1660,16 @@ def _order_ring_points(points):
     return sorted(points, key=lambda p: math.atan2(p["lat"] - lat0, p["lon"] - lon0))
 
 
-def _keep_ai_groups(item, new_groups):
+def _keep_ai_groups(item, new_groups, new_text=None):
     """2026-12-07: AI が補った区域(item["ai"]["status"] == "accepted"、msa_ai_fix.py)を残すか。
     読み取り直した new_groups にまだ形の問題(msa_check の SHAPE_ISSUE_WORDS)があるなら残す(True)。
     問題が消えた(読み取りが直った)なら読み取りに戻し、ai は superseded にする(False)。"""
     ai = item.get("ai") or {}
     if ai.get("status") != "accepted":
+        return False
+    if new_text is not None and " ".join(str(new_text).split()) != " ".join(str(item.get("raw_text") or "").split()):
+        # 2026-12-10: 海事局が同じ記事の本文を出し直した(訂正)なら、AI・会話の図形は捨てて新しい本文の読み取りを使う
+        item["ai"] = {**ai, "status": "superseded", "superseded_reason": "本文が更新された"}
         return False
     if ai.get("source") == "chat":
         return True             # 2026-12-09: 会話で利用者が指示して直した図形(chat_fix.py)は、読み取り直しても残す
@@ -2127,7 +2131,7 @@ def run_once(args, keywords):
                           expect_url_contains=_canonical_article_key(fetch_url))
             text = extract_article_body(html)
             groups = parse_coordinate_groups(text)
-            if _keep_ai_groups(state[key], groups):
+            if _keep_ai_groups(state[key], groups, text):
                 groups = state[key]["groups"]
             points = [p for g in groups for p in g]
             validity = summarize_validity(text)
