@@ -1040,6 +1040,42 @@ def _circle_ring_points(center_lat, center_lon, radius_km, raw_label, start, end
     return out
 
 
+# 2026-12-10: 英語版の円(会話で英語版を足すとき)。「WITHIN 3 KM RADIUS OF <座標>」「RADIUS 2NM CENTERED AT <座標>」
+# (半径が座標の前)と「<座標> WITH(IN) A RADIUS OF 3 KM」(後ろ)。中国語の本文には当たらない。
+_EN_UNIT = r"(?P<u>KM|KILOMETERS?|NM|NAUTICAL\s+MILES?|M|METERS?)"
+_EN_CIRCLE_BEFORE_RE = re.compile(
+    r"(?:(?P<r>[\d.]+)\s*" + _EN_UNIT + r"\s+RADIUS\s+(?:OF|FROM|CENTERED\s+(?:AT|ON))"
+    r"|RADIUS\s+(?:OF\s+)?(?P<rb>[\d.]+)\s*(?P<ub>KM|KILOMETERS?|NM|NAUTICAL\s+MILES?|M|METERS?)\s+(?:CENTERED|CENTRED)\s+(?:AT|ON))\s*",
+    re.I)
+_EN_CIRCLE_AFTER_RE = re.compile(
+    r"\s*[,，]?\s*(?:WITH(?:IN)?|IN)\s+(?:A\s+)?RADIUS\s+(?:OF\s+)?(?P<r>[\d.]+)\s*" + _EN_UNIT + r"\b", re.I)
+
+
+def _en_unit_km(u):
+    u = re.sub(r"\s+", " ", u.upper())
+    if u.startswith("K"):
+        return 1.0
+    if u.startswith("N"):
+        return 1.852
+    return 0.001
+
+
+def _en_circle_spans(text, points):
+    """英語の円: [(中心の点の添字, 半径km, 半径の文字, 単位の文字)]。"""
+    out = []
+    for m in _EN_CIRCLE_BEFORE_RE.finditer(text):
+        r, u = (m.group("r"), m.group("u")) if m.group("r") else (m.group("rb"), m.group("ub"))
+        for i, p in enumerate(points):
+            if p["start"] >= m.end() - 1 and p["start"] - m.end() <= 15:
+                out.append((i, float(r) * _en_unit_km(u), r, u))
+                break
+    for i, p in enumerate(points):
+        m = _EN_CIRCLE_AFTER_RE.match(text, p["end"])
+        if m and not any(o[0] == i for o in out):
+            out.append((i, float(m.group("r")) * _en_unit_km(m.group("u")), m.group("r"), m.group("u")))
+    return out
+
+
 def _expand_circles(text, points):
     """中心点+半径の記述を見つけたら、その中心点1つを円周上の64点に置き換える。
     「为圆心/为中心」の直前(30文字以内)にある座標を中心とみなす -- この手の記述は
@@ -1075,6 +1111,12 @@ def _expand_circles(text, points):
         replacements[best_idx] = _circle_ring_points(
             center["lat"], center["lon"], radius_km, label, center["start"], center["end"]
         )
+    for i, radius_km, r_str, u_str in _en_circle_spans(text, points):
+        if i in replacements or points[i].get("fmt") in ("SECTOR", "ARC"):
+            continue
+        c = points[i]
+        replacements[i] = _circle_ring_points(c["lat"], c["lon"], radius_km,
+                                              f"{c['raw']}を中心とする半径{r_str}{u_str.upper()}の円", c["start"], c["end"])
     if not replacements:
         return points, []
     circle_centers = {(round(points[i]["lat"], 6), round(points[i]["lon"], 6)) for i in replacements}

@@ -839,7 +839,7 @@ def same_area(text, state):
     for k, it in (state or {}).items():
         if not it.get("military") or (it.get("manual") or {}).get("source") == "chat-en":
             continue
-        q = _uniq([(p["lat"], p["lon"]) for g in it.get("groups") or [] for p in g if p.get("fmt") not in ("CIRCLE", "ARC", "SECTOR")])
+        q = _uniq([(p["lat"], p["lon"]) for g in it.get("groups") or [] for p in g])   # 円も、同じ中心・半径なら同じ64点
         if len(q) != len(pts):
             continue
         if all(any(abs(a[0] - b[0]) <= TOL and abs(a[1] - b[1]) <= TOL for b in q) for a in pts):

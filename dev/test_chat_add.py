@@ -209,6 +209,20 @@ class ChatAddTest(unittest.TestCase):
             self.assertEqual((v["start"][:16], v["end"][:16], v["period_count"]), (a, b, n), t)
         self.assertIsNone(F.english_validity("AREA 21-47.00N 113-38.00E 21-44.00N 113-41.00E", now))
 
+    def test_english_circle_same_area(self):
+        """英語版の円「WITHIN 3 KM RADIUS OF …」を64点の円で読み、中国語版の円と同じ区域と分かる(GD735/26 = 粤航警859/26)。"""
+        zh = "粤航警859/26，南海，11月27日至29日，每天0200时至0600时，在以20-26.31N 110-59.89E为圆心，半径3公里的圆形范围进行装备测试，禁止驶入。"
+        en = ("GD735/26 SOUTH CHINA SEA EQUIPMENT TEST IN AREA WITHIN 3 KM RADIUS OF 20-26.31N 110-59.89E "
+              "FROM 1800 UTC TO 2200 UTC DAILY FROM 26 TO 28 NOV.ENTERING PROHIBITED. GUANGDONG MSA CHINA")
+        self.assertEqual([len(g) for g in M.parse_coordinate_groups(en)], [64])
+        for t in ("CENTERED AT 20-26.31N 110-59.89E WITHIN A RADIUS OF 2NM.", "RADIUS 2NM CENTERED AT 20-26.31N 110-59.89E."):
+            self.assertEqual([len(g) for g in M.parse_coordinate_groups(t)], [64], t)
+        st = {"u": {"own_id": "粤航警859/26", "military": True, "title": "装备测试—粤航警859/26",
+                    "groups": M.parse_coordinate_groups(zh), "url": "u"}}
+        self.assertEqual([k for k, _ in F.same_area(en, st)], ["u"])
+        st["u"]["groups"] = M.parse_coordinate_groups(zh.replace("半径3公里", "半径5公里"))
+        self.assertEqual(F.same_area(en, st), [])
+
 
 if __name__ == "__main__":
     unittest.main()
