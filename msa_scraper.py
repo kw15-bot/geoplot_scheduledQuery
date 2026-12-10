@@ -661,6 +661,7 @@ _BARE_DATE_ITEM = (
     r"(?:" + _DATELIST_SEP + r"\s*(?:\d{1,2}月)?\d{1,2}日)*"
     r"(?:至\s*(?:\d{4}年)?(?:\d{1,2}月)?\d{1,2}日)?"
 )
+_SHIP_SUBJECT_RE = re.compile(r"^(?:[“\"「『][^”\"」』，,。]{1,15}[”\"」』]\s*(?:号)?\s*(?:轮|船|艇)?|[\u4e00-\u9fffA-Za-z0-9]{1,10}(?:轮|船))\s*")
 _BARE_CHAIN_RE = re.compile(
     r"^(?:" + _BARE_DATE_ITEM + r"[，,、]?\s*)+(?:将|拟|将于)?(?:在|以下|如下)"
 )
@@ -823,6 +824,8 @@ def extract_validity_periods(text, default_year=None):
             tail = rest.lstrip("，,、 ")
             before = text[max(0, dp_start - 20):dp_start]
             has_label_before = re.search(r"(?:活动)?时间[:：]\s*$", before)
+            # 2026-12-10: 「11月6日至11月16日，“未来”轮在以…」のように、日付と「在」の間に船名(引用符付き、または「…轮/船」)が入るもの(粤航警811/26)
+            tail = _SHIP_SUBJECT_RE.sub("", tail, count=1)
             if not (re.match(r"(?:将|拟|将于)?(?:在|以下|如下)", tail) or has_label_before
                     or _BARE_CHAIN_RE.match(tail)):
                 continue  # not adjacent to the action clause -- skip, as before

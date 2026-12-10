@@ -223,6 +223,18 @@ class ChatAddTest(unittest.TestCase):
         st["u"]["groups"] = M.parse_coordinate_groups(zh.replace("半径3公里", "半径5公里"))
         self.assertEqual(F.same_area(en, st), [])
 
+    def test_chinese_ship_name_and_beijing_time(self):
+        """粤航警811/26: 「11月6日至11月16日，“未来”轮在以…」(日付と「在」の間に船名)を収集と同じ読み取りで北京時間として読む。
+        読めない中国語の本文で Qwen が UTC と答えても、北京時間として扱う。"""
+        t = ("粤航警811/26，南海，11月6日至11月16日，“未来”轮在以20-16.65N 113-32.50E为圆心，半径1海里水域，"
+             "及以19-45.00N 113-47.50E为圆心，半径1海里水域范围内进行海上设备测试活动。注意避让。")
+        v = F.validity_from(t, "", {})
+        self.assertEqual((v["start"], v["end"]), ("2026-11-05T16:00:00+00:00", "2026-11-16T16:00:00+00:00"))
+        self.assertEqual([len(g) for g in M.parse_coordinate_groups(t)], [64, 64])
+        v = F.validity_from("XX，11月6日至11月16日，进行", "",
+                            {"periods": [{"start": "2026-11-06 00:00", "end": "2026-11-16 23:59"}], "timezone": "UTC"})
+        self.assertEqual(v["start"], "2026-11-05T16:00:00+00:00")
+
 
 if __name__ == "__main__":
     unittest.main()
