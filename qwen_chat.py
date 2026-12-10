@@ -36,7 +36,9 @@ SUMMARY_CHARS = 2500          # 渡す「今日のまとめ」の上限(長い�
 SYSTEM = """あなたは Qwen。日本語で、簡潔に答えるアシスタントです。
 利用者は、中国周辺の航行警報(中国海事局の航行警告)・NOTAM・報道を地図に表示するビューワ(geoplot)を運用しています。
 毎日、警報が本文どおりに地図に描けているかを点検し、描けていないものは、あなた(Qwen)が本文から図形を読み直して直しています。
-分からないこと・確かめられないことは、推測で答えずに「分からない」と言ってください。座標や数字を作らないでください。"""
+分からないこと・確かめられないことは、推測で答えずに「分からない」と言ってください。座標や数字を作らないでください。
+座標の 30-34.68N は「北緯30度34.68分」(度-分.分)で、秒ではありません。時刻の 092320UTC は「9日23時20分 UTC」です。
+「参考(決まった手順で読んだ結果)」があるときは、座標・期間・収集済みかどうかはそれをそのまま使ってください。"""
 
 
 def summary_context(path):
@@ -80,7 +82,7 @@ def with_target(messages, ctx):
     return [sys_msg] + ex + messages[1:]
 
 
-def add_reply(model, messages, add, user_text, req_id, res):
+def add_reply(model, messages, add, user_text, req_id, res, state=None):
     """英語版にしか出ていない航行警報を足す(chat_fix.find_add_candidate)。返事の文。案は res["proposal"] に。"""
     import chat_fix as F
     if add.get("url") and not F.parse_points(add["text"]):
@@ -88,7 +90,17 @@ def add_reply(model, messages, add, user_text, req_id, res):
         print(f"[chat] fetched article chars {len(body)}")
         if body:
             add = {**add, "text": body + "\n" + add["text"]}
-    ctx = (f"足したい警報: {add['own_id']}(" + ("中国語版は収集済みだが軍事と判定されていない" if add.get("existing_key")
+    facts = F.facts_for(add["text"], state)
+    dup = F.same_area(add["text"], state)
+    if dup and not add.get("existing_key"):
+        # 2026-12-10: 番号が違っても同じ区域の警報(中国語版)が収集済みなら、足さない(二重に描かない)
+        print("[chat] add: same area already collected")
+        k, it = dup[0]
+        msgs = [{"role": "system", "content": messages[0]["content"] + "\n\n" + facts
+                 + f"\n\nこの警報({add['own_id']})は、同じ区域の {it.get('own_id')} として収集済み。地図に足す必要は無い。"
+                 "そのことを、収集済みの番号と今の状態をそのまま書いて短く答える。"}] + messages[1:]
+        return answer(model, msgs)
+    ctx = facts + "\n\n" + (f"足したい警報: {add['own_id']}(" + ("中国語版は収集済みだが軍事と判定されていない" if add.get("existing_key")
            else "収集していない") + f")\n今日: {dt.datetime.now(dt.timezone.utc):%Y-%m-%d}\n本文:\n" + add["text"][:4000])
     msgs = [{"role": "system", "content": messages[0]["content"] + "\n\n" + ctx + "\n" + F.ADD_RULES}] + messages[1:]
     raw = answer(model, msgs, schema=F.ADD_SCHEMA)
@@ -150,7 +162,7 @@ def main(argv=None):
         res = {"req": req_id, "model": Path(a.model).name, "at": at}
         if add:
             print("[chat] add navwarn")
-            reply = add_reply(a.model, messages, add, user_text, req_id, res)
+            reply = add_reply(a.model, messages, add, user_text, req_id, res, msa_state)
         elif target:
             kind, tkey, rec = target
             print(f"[chat] target {kind}")
@@ -178,6 +190,12 @@ def main(argv=None):
             if aip["lines"]:
                 messages[0] = {"role": "system", "content": messages[0]["content"] + "\n\n参考: AIP(航空路・地点)のデータ\n"
                                + "\n".join(aip["lines"][:-1])}
+            # 2026-12-10: 貼られた本文(直近の発言)の座標・期間・同じ区域の収集済みの警報を、決まった手順で読んで渡す
+            pasted = next((str(m.get("content") or "") for m in reversed((req.get("messages") or [])[-8:])
+                           if m.get("role") == "user" and F.parse_points(m.get("content"))), "")
+            facts = F.facts_for(pasted, msa_state) if pasted else ""
+            if facts:
+                messages[0] = {"role": "system", "content": messages[0]["content"] + "\n\n" + facts}
             reply = answer(a.model, messages)
         took = round(time.time() - t0)
         print(f"[chat] reply chars {len(reply)}, {took}s")

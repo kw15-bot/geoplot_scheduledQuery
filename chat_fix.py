@@ -824,6 +824,65 @@ def _add_candidate_in(t, state):
             "bureau": src[1] if src else "", "date": pub[1] if pub else ""}
 
 
+def _pts_of_text(text):
+    import msa_scraper as M
+    return _uniq([(p["lat"], p["lon"]) for g in M.parse_coordinate_groups(text) for p in g])
+
+
+def same_area(text, state):
+    """2026-12-10: 本文の座標と同じ点の組(順番は問わない、TOL 以内)を持つ、収集済み(軍事)の航行警報 [(key, item)]。
+    英語版の番号(ZJ434/26)と中国語版の番号(浙航警1110/26)が違っても、同じ警報だと分かるように。"""
+    pts = _pts_of_text(text)
+    if not pts:
+        return []
+    out = []
+    for k, it in (state or {}).items():
+        if not it.get("military") or (it.get("manual") or {}).get("source") == "chat-en":
+            continue
+        q = _uniq([(p["lat"], p["lon"]) for g in it.get("groups") or [] for p in g if p.get("fmt") not in ("CIRCLE", "ARC", "SECTOR")])
+        if len(q) != len(pts):
+            continue
+        if all(any(abs(a[0] - b[0]) <= TOL and abs(a[1] - b[1]) <= TOL for b in q) for a in pts):
+            out.append((k, it))
+    return out
+
+
+def _status_ja(it, now):
+    import msa_scraper as M
+    if M.is_hidden(it):
+        return "会話で非表示にしている"
+    if it.get("revoked") or it.get("list_missing"):
+        return "取り消し済み"
+    end = (it.get("validity") or {}).get("end")
+    try:
+        if end and dt.datetime.fromisoformat(end) < now:
+            return "期限切れ(地図では Archive)"
+    except ValueError:
+        pass
+    return "地図に表示中"
+
+
+def facts_for(text, state, now=None):
+    """Qwen に渡す「決まった手順で読んだ結果」(座標・有効期間・同じ区域の収集済みの警報)。Qwen が自分で読み違えないように。"""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    pts = _pts_of_text(text) or _uniq(parse_points(text))
+    lines = []
+    if pts:
+        lines.append("座標(度-分.分。例 30-34.68N は北緯30度34.68分。秒ではない): "
+                     + " / ".join(f"{fmt_pt(*p)}(10進 {p[0]:.4f}, {p[1]:.4f})" for p in pts[:30]))
+    import msa_scraper as M
+    v = M.summarize_validity(text)
+    v = ({"start": v["start"].isoformat(), "end": v["end"].isoformat()} if v else english_validity(text, now))
+    if v:
+        bj = dt.timedelta(hours=8)
+        a, b = dt.datetime.fromisoformat(v["start"]), dt.datetime.fromisoformat(v["end"])
+        lines.append(f"有効期間: {a:%m/%d %H:%M}〜{b:%m/%d %H:%M} UTC(北京時間 {a + bj:%m/%d %H:%M}〜{b + bj:%m/%d %H:%M})")
+    for _k, it in same_area(text, state)[:3]:
+        lines.append(f"同じ区域の警報が収集済み: {it.get('own_id')}「{it.get('title')}」— {_status_ja(it, now)}")
+    return ("参考(決まった手順で読んだ結果。座標・期間・収集済みかどうかは、これをそのまま使い、自分で読み直したり計算したりしない):\n"
+            + "\n".join("- " + ln for ln in lines)) if lines else ""
+
+
 def fetch_msa_text(url):
     """海事局の記事 URL から本文(収集と同じ取り方)。取れなければ ""。Actions の中でだけ使う。"""
     try:
@@ -971,6 +1030,9 @@ def build_add_item(cand, validity, activity, now, req, model=""):
 
 def merge_add(state, prop, now):
     """案(kind=navwarn_add)を state に当てる。(key, 説明)。"""
+    dup = same_area(prop["cand"]["text"], state)
+    if dup and not prop["cand"].get("existing_key"):
+        raise Rejected(f"同じ区域の {dup[0][1].get('own_id')} が収集済み(地図に出ています)")
     want = _int_id(prop["id"])
     for k, it in state.items():
         if _int_id(it.get("own_id")) == want and it.get("military") and not (it.get("manual") or {}).get("source") == "chat-en" \

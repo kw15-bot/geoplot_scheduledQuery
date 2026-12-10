@@ -154,6 +154,34 @@ class ChatAddTest(unittest.TestCase):
         self.assertIsNone(M.extract_own_id(it["title"]))
         self.assertEqual(M.extract_own_id(it["title"]) or (it.get("own_id") if M._is_chat_added(it) else None), "ZJ434/26")
 
+    def test_same_area_already_collected(self):
+        """英語版の番号が違っても、同じ区域の中国語版が収集済みなら足さない(実例 ZJ434/26 = 浙航警1110/26)。"""
+        c = F.find_add_candidate(msgs(EN), {})
+        groups = M.parse_coordinate_groups(EN)
+        st = {"cn": {"own_id": "粤航警999/26", "military": True, "title": "军事演习—粤航警999/26", "groups": groups,
+                     "validity": {"end": "2026-12-12T09:00:00+00:00"}}}
+        self.assertEqual([k for k, _ in F.same_area(EN, st)], ["cn"])
+        self.assertIn("粤航警999/26", F.facts_for(EN, st, NOW))
+        prop = F.propose_add(c, ANS, EN, "20261210030000-abcdef", "m", NOW)
+        with self.assertRaises(F.Rejected):
+            F.merge_add(st, prop, NOW)
+        import json, os, tempfile
+        from unittest import mock
+        import data_crypt
+        import qwen_chat as Q
+        box = data_crypt.encrypt_bytes(json.dumps({"req": "20261210030000-abcdef", "messages": [
+            {"role": "user", "content": "追加して\n" + EN}]}, ensure_ascii=False).encode(), "k")
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"VIEWER_KEY": "k", "CHAT_BOX": box.decode()}), \
+             mock.patch.object(Q, "answer", return_value="粤航警999/26 として収集済みです") as m:
+            sp = Path(d) / "s.json"
+            sp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+            out = Path(d) / "r.enc"
+            Q.main(["--model", "m.gguf", "--out", str(out), "--msa-state", str(sp)])
+            res = json.loads(data_crypt.decrypt_bytes(out.read_bytes(), "k"))
+        self.assertNotIn("proposal", res)
+        self.assertNotIn("schema", m.call_args.kwargs)
+        self.assertIn("粤航警999/26", m.call_args.args[1][0]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()
