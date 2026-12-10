@@ -126,6 +126,10 @@ def add_reply(model, messages, add, user_text, req_id, res, state=None):
     return reply
 
 
+def last_user(req):
+    return next((str(m.get("content") or "") for m in reversed(req.get("messages") or []) if m.get("role") == "user"), "")
+
+
 def _load(path, key):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -169,6 +173,11 @@ def main(argv=None):
         elif add:
             print("[chat] add navwarn")
             reply = add_reply(a.model, messages, add, user_text, req_id, res, msa_state)
+        elif target and F.is_plain_paste(req.get("messages")):
+            # 2026-12-11: 収集済みの警報の本文だけが貼られた → 状態を決まった手順で答える(NOTAM も航行警報も同じ形。モデルを使わない)
+            kind, tkey, rec = target
+            print(f"[chat] paste summary {kind}")
+            reply = F.paste_summary(kind, rec)
         elif target:
             kind, tkey, rec = target
             print(f"[chat] target {kind}")
@@ -190,6 +199,11 @@ def main(argv=None):
                 reply += f"\n\n(この直し方は使えません: {ex})"
                 res["rejected_edit"] = ans.get("edit")          # 確かめ用(暗号化した返事の中だけ)
                 print("[chat] proposal rejected")
+        elif F.is_plain_paste(req.get("messages")) and re.search(r"(?m)^\s*Q\)", last_user(req)) \
+                and F.notam_not_collected(req.get("messages"), _load(a.notam_state, key)):
+            num = F.notam_not_collected(req.get("messages"), _load(a.notam_state, key))
+            print("[chat] notam not collected")
+            reply = f"{num} は収集していません(集めているのは中国周辺の NOTAM だけで、期限切れ・取り消し済みのものは外れます)。"
         else:
             # 警報の番号が無い会話でも、出てきた航空路・地点名(3文字以上)は AIP の索引から渡す
             aip = F.aip_knowledge("notam", None, messages[-1]["content"], idx)
