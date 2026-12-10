@@ -1702,7 +1702,56 @@ def _order_ring_points(points):
     """
     lat0 = sum(p["lat"] for p in points) / len(points)
     lon0 = sum(p["lon"] for p in points) / len(points)
-    return sorted(points, key=lambda p: math.atan2(p["lat"] - lat0, p["lon"] - lon0))
+    by_angle = sorted(points, key=lambda p: math.atan2(p["lat"] - lat0, p["lon"] - lon0))
+    # 2026-12-10: 書いてある順でつないで自己交差しない(へこみのある区域。粤航警808/26 の8点)なら、書いてある順を使う。
+    # 角度順に並べ替えると、へこみのある形がジグザグになる。凸の形(角度順と同じ並び)は従来どおり角度順のまま。
+    if len(points) >= 4 and not _ring_self_intersects(points) and not _same_cycle(points, by_angle):
+        return list(points)
+    return by_angle
+
+
+def _same_cycle(a, b):
+    """点の並び a と b が、始まりと向きを除いて同じ輪か。"""
+    if len(a) != len(b):
+        return False
+    ids = {id(p): i for i, p in enumerate(a)}
+    seq = [ids.get(id(p)) for p in b]
+    if None in seq:
+        return False
+    n = len(a)
+    k = seq[0]
+    fwd = [(k + i) % n for i in range(n)]
+    bwd = [(k - i) % n for i in range(n)]
+    return seq == fwd or seq == bwd
+
+
+def _ring_self_intersects(points):
+    """書いてある順に点をつないで閉じた輪が、自分と交わるか(隣り合わない辺どうし)。"""
+    pts = [(p["lon"], p["lat"]) for p in points]
+    n = len(pts)
+
+    def orient(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return 0 if abs(v) < 1e-12 else (1 if v > 0 else -1)
+
+    def on_seg(a, b, c):
+        return min(a[0], b[0]) - 1e-12 <= c[0] <= max(a[0], b[0]) + 1e-12 and min(a[1], b[1]) - 1e-12 <= c[1] <= max(a[1], b[1]) + 1e-12
+
+    def cross(a, b, c, d):
+        o1, o2, o3, o4 = orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b)
+        if o1 != o2 and o3 != o4:
+            return True
+        return ((o1 == 0 and on_seg(a, b, c)) or (o2 == 0 and on_seg(a, b, d))
+                or (o3 == 0 and on_seg(c, d, a)) or (o4 == 0 and on_seg(c, d, b)))
+
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        for j in range(i + 1, n):
+            if j == i or (j + 1) % n == i or j == (i + 1) % n:
+                continue
+            if cross(a, b, pts[j], pts[(j + 1) % n]):
+                return True
+    return False
 
 
 def _is_chat_added(item):

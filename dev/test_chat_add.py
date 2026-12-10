@@ -235,6 +235,19 @@ class ChatAddTest(unittest.TestCase):
                             {"periods": [{"start": "2026-11-06 00:00", "end": "2026-11-16 23:59"}], "timezone": "UTC"})
         self.assertEqual(v["start"], "2026-11-05T16:00:00+00:00")
 
+    def test_concave_ring_keeps_written_order(self):
+        """粤航警808/26: へこみのある8点の区域は、書いてある順でつなぐ(角度順に並べ替えるとジグザグになる)。
+        書いてある順が交差する(上の段→下の段の順で書いた四角)ときは、従来どおり角度順に直す。"""
+        t = ("粤航警808/26，南海，11月6日至12日，每天0200时至0600时，在以下八点连线海域内进行装备测试：（1）110-31.58E，20-23.73N；"
+             "（2）110-53.36E，20-25.86N；（3）110-53.41E，20-25.40N；（4）111-01.03E，20-26.05N；（5）111-01.13E，20-24.97N；"
+             "（6）110-35.80E，20-22.80N；（7）110-35.74E，20-23.27N；（8）110-31.79E，20-22.62N。禁止驶入。")
+        g = M.parse_coordinate_groups(t)[0]
+        self.assertEqual(M._order_ring_points(g), g)
+        sq = [{"lat": 1, "lon": 0}, {"lat": 1, "lon": 1}, {"lat": 0, "lon": 0}, {"lat": 0, "lon": 1}]   # 蝶ネクタイの順
+        r = M._order_ring_points(sq)
+        self.assertNotEqual(r, sq)
+        self.assertFalse(M._ring_self_intersects(r))
+
 
 if __name__ == "__main__":
     unittest.main()
