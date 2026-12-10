@@ -26,48 +26,48 @@ def main():
     class A:
         delay = a.delay
         insecure = False
-    lists = []
+    out = []
+    fails = 0
+    # 一覧のリンクに付くアクセス用の印(?hav=...)はすぐ切れるので、局ごとに「一覧 → その局の本文」をすぐ続けて取る
     for b in M.BUREAUS:
         try:
             items = M.fetch_bureau_items(s, b, a.pages, A)
         except Exception as e:  # noqa: BLE001
             print(f"{b['id']}: list failed {type(e).__name__}")
             continue
-        en = [dict(it, bureau=b["name"]) for it in items if not M.is_chinese_title(it["title"])]
-        print(f"{b['id']}: {len(items)} items, {len(en)} english")
-        lists += en
-    out = []
-    fails = 0
-    # 局ごとに per 件まで(偏らないように)
-    picked, cnt = [], {}
-    for it in lists:
-        if cnt.get(it["bureau"], 0) < a.per:
-            picked.append(it); cnt[it["bureau"]] = cnt.get(it["bureau"], 0) + 1
-    for it in picked[: a.max]:
-        try:
-            html = M.fetch(s, it["url"], delay=a.delay, expect_url_contains=M._canonical_article_key(it["url"]))
-            text = M.extract_article_body(html)
-        except Exception as e:  # noqa: BLE001
-            print(f"detail failed {type(e).__name__}: {str(e).split('?')[0][:120]}")
-            fails += 1
-            if fails >= 8 and not out:
-                print("detail: 8 failures in a row with nothing fetched, stopping")
+        en = [dict(it, bureau=b["name"]) for it in items if not M.is_chinese_title(it["title"])][: a.per]
+        got = 0
+        for it in en:
+            if len(out) >= a.max:
                 break
-            continue
-        groups = M.parse_coordinate_groups(text)
-        pts = sorted({(round(p["lat"], 3), round(p["lon"], 3)) for g in groups for p in g})
-        pair = None
-        for k, v in st.items():
-            if v.get("bureau") != it["bureau"] or not v.get("raw_text") or v.get("date") != it["date"]:
+            try:
+                html = M.fetch(s, it["url"], delay=a.delay, expect_url_contains=M._canonical_article_key(it["url"]), referer=b["url"])
+                text = M.extract_article_body(html)
+            except Exception as e:  # noqa: BLE001
+                print(f"{b['id']} detail failed {type(e).__name__}: {str(e).split('?')[0][:120]}")
+                fails += 1
+                if fails >= 8 and not out:
+                    print("detail: 8 failures with nothing fetched, stopping")
+                    break
                 continue
-            q = sorted({(round(p["lat"], 3), round(p["lon"], 3)) for g in v.get("groups") or [] for p in g})
-            if pts and q and len(set(pts) & set(q)) >= max(1, min(len(pts), len(q)) // 2):
-                pair = {"own_id": v.get("own_id"), "title": v.get("title"), "raw_text": v.get("raw_text"),
-                        "military": bool(v.get("military")), "groups": v.get("groups"), "validity": v.get("validity")}
-                break
-        out.append({"title": it["title"], "url": M._canonical_article_key(it["url"]), "date": it["date"], "bureau": it["bureau"],
-                    "text": text, "n_groups": len(groups), "n_points": len(pts), "zh": pair})
-        time.sleep(a.delay)
+            got += 1
+            groups = M.parse_coordinate_groups(text)
+            pts = sorted({(round(p["lat"], 3), round(p["lon"], 3)) for g in groups for p in g})
+            pair = None
+            for k, v in st.items():
+                if v.get("bureau") != it["bureau"] or not v.get("raw_text") or v.get("date") != it["date"]:
+                    continue
+                q = sorted({(round(p["lat"], 3), round(p["lon"], 3)) for g in v.get("groups") or [] for p in g})
+                if pts and q and len(set(pts) & set(q)) >= max(1, min(len(pts), len(q)) // 2):
+                    pair = {"own_id": v.get("own_id"), "title": v.get("title"), "raw_text": v.get("raw_text"),
+                            "military": bool(v.get("military")), "groups": v.get("groups"), "validity": v.get("validity")}
+                    break
+            out.append({"title": it["title"], "url": M._canonical_article_key(it["url"]), "date": it["date"], "bureau": it["bureau"],
+                        "text": text, "n_groups": len(groups), "n_points": len(pts), "zh": pair})
+            time.sleep(a.delay)
+        print(f"{b['id']}: {len(items)} items, {len(en)} english picked, {got} fetched")
+        if fails >= 8 and not out:
+            break
     print(f"english details: {len(out)}, paired with Chinese: {sum(1 for o in out if o['zh'])}")
     Path(a.out).write_bytes(D.encrypt_bytes(json.dumps(out, ensure_ascii=False).encode("utf-8"), D.load_key()))
 
