@@ -39,11 +39,19 @@ class ChatAddTest(unittest.TestCase):
         v = F.validity_from(c["text"], EN, ANS, NOW)
         self.assertEqual(v["start"], "2026-12-12T00:00:00+00:00")
         self.assertEqual(v["end"], "2026-12-12T09:00:00+00:00")
+        # 決まった手順で読めない書き方のときだけ、Qwen の periods を本文の数字で確かめて使う
+        odd = EN.replace("FROM 0800 TO 1700 BEIJING TIME ON 12 DEC 2026", "TIME 0800-1700 BEIJING TIME, 12TH DECEMBER 2026")
+        self.assertIsNone(F.english_validity(odd, NOW))
+        v = F.validity_from(odd, odd, ANS, NOW)
+        self.assertEqual((v["start"], v["end"]), ("2026-12-12T00:00:00+00:00", "2026-12-12T09:00:00+00:00"))
         with self.assertRaises(F.Rejected):          # 本文に無い日
-            F.validity_from(c["text"], EN, {**ANS, "periods": [{"start": "2026-12-13 08:00", "end": "2026-12-13 17:00"}]}, NOW)
-        rng = EN.replace("ON 12 DEC", "DAILY FROM 12 TO 14 DEC")      # 範囲の間の日(13日)は使える
+            F.validity_from(odd, odd, {**ANS, "periods": [{"start": "2026-12-13 08:00", "end": "2026-12-13 17:00"}]}, NOW)
+        rng = odd.replace("12TH DECEMBER", "12TH TO 14TH DECEMBER")      # 範囲の間の日(13日)は使える
         v = F.validity_from(rng, rng, {**ANS, "periods": [{"start": f"2026-12-{d} 08:00", "end": f"2026-12-{d} 17:00"} for d in (12, 13, 14)]}, NOW)
         self.assertEqual((v["period_count"], v["end"]), (3, "2026-12-14T09:00:00+00:00"))
+        # 決まった手順で読めるなら、Qwen の periods は使わない
+        v = F.validity_from(c["text"], EN, {**ANS, "periods": [{"start": "2026-12-13 08:00", "end": "2026-12-13 17:00"}]}, NOW)
+        self.assertEqual(v["start"], "2026-12-12T00:00:00+00:00")
 
     def test_propose_and_merge_new(self):
         c = F.find_add_candidate(msgs(EN), {})
