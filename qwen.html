@@ -65,12 +65,22 @@ a{color:var(--accent-dark);}
 .composer{position:fixed;left:0;right:0;bottom:0;background:linear-gradient(rgba(250,249,245,0),var(--bg) 30%);
   padding:12px 0 calc(12px + env(safe-area-inset-bottom));}
 .composer .row{display:flex;gap:6px;align-items:flex-end;background:#fff;border:1px solid var(--line2);border-radius:16px;
-  padding:6px 6px 6px 12px;box-shadow:0 2px 10px rgba(0,0,0,.06);}
+  padding:6px 6px 6px 6px;box-shadow:0 2px 10px rgba(0,0,0,.06);}
 .composer .row:focus-within{border-color:#b9b9c0;}
 .composer .btn{font-size:12px;padding:6px 12px;border-radius:10px;}
 .composer textarea{flex:1;font:inherit;font-size:12px;line-height:1.6;padding:6px 0;border:0;outline:none;background:none;resize:none;max-height:40vh;min-height:32px;}
 @media (pointer:coarse){ .composer textarea{font-size:16px;} }   /* スマホは 16px 未満だと入力時に拡大されるため */
 .composer label{display:flex;align-items:center;gap:5px;}
+.composer .clip{flex:none;width:28px;height:28px;border:1px solid var(--line2);border-radius:50%;background:#fff;color:var(--dim);
+  font:inherit;font-size:18px;line-height:1;padding:0;cursor:pointer;align-self:center;display:flex;align-items:center;justify-content:center;}
+.composer .clip:hover{background:var(--panel);color:var(--text);}
+.aip-form{background:#fff;border:1px solid var(--line2);border-radius:14px;padding:10px 12px;margin-bottom:8px;box-shadow:0 2px 10px rgba(0,0,0,.06);}
+.aip-form .t{font-size:12px;font-weight:600;margin-bottom:6px;overflow-wrap:anywhere;}
+.aip-form input{width:100%;font:inherit;font-size:12px;padding:6px 8px;border:1px solid var(--line2);border-radius:8px;}
+@media (pointer:coarse){ .aip-form input{font-size:16px;} }
+.aip-form .acts{display:flex;gap:6px;margin-top:8px;}
+.aip-form .btn{font-size:12px;padding:5px 11px;}
+.aip-form .msg{margin-top:6px;}
 .prop{margin-top:10px;padding:10px;border:1px solid var(--line2);border-radius:10px;background:#fff;white-space:normal;}
 .prop .t{font-size:12px;font-weight:600;margin-bottom:4px;}
 .prop svg{display:block;width:100%;height:auto;max-height:240px;background:#fbfbfc;border:1px solid var(--line);border-radius:6px;}
@@ -128,7 +138,16 @@ body.embed .card{margin-top:24px;}
 
 <div class="composer hidden" id="composer">
   <div class="wrap">
+    <!-- 2026-12-11: eAIP のデータセット(AIP-DS の ZIP)を渡す。専用トークン(Contents の書き込み)はその場で入れ、保存しない -->
+    <form class="aip-form hidden" id="aipForm" autocomplete="off">
+      <div class="t" id="aipName"></div>
+      <input id="aipTok" type="password" placeholder="eAIP 用の GitHub トークン(保存しません)" autocomplete="off">
+      <div class="acts"><button class="btn" type="submit" id="aipSend">渡す</button><button class="btn sub" type="button" id="aipCancel">やめる</button></div>
+      <div class="msg" id="aipMsg"></div>
+    </form>
+    <input type="file" id="aipFile" accept=".zip" class="hidden">
     <form class="row" id="send">
+      <button type="button" id="aipBtn" class="clip" title="eAIP のデータセット(ZIP)を渡す" aria-label="eAIP のデータセットを渡す">+</button>
       <textarea id="q" rows="1" placeholder="Qwen に話しかける"></textarea>
       <button class="btn" type="submit" id="sendBtn">送る</button>
     </form>
@@ -350,7 +369,7 @@ $('#log').addEventListener('click', async ev => {
 function draw(waitText){
   const log = $('#log');
   const html = chat.messages.map((m, i) => m.role === 'assistant'
-    ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">Qwen${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}${m.proposal ? propCard(m, i) : ''}</div></div>`
+    ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">${m.note ? 'お知らせ' : 'Qwen'}${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}${m.proposal ? propCard(m, i) : ''}</div></div>`
     : `<div class="m user"><div class="b">${fmt(m.content)}</div></div>`).join('');
   log.innerHTML = (html || '<div class="empty">Qwen に話しかける</div>')
     + (chat.pending ? `<div class="wait"><span class="spin"></span><span id="waitText">${fmt(waitText || '送りました…')}</span></div>` : '');
@@ -376,7 +395,7 @@ $('#send').addEventListener('submit', async ev => {
   ev.preventDefault();
   const q = $('#q').value.trim();
   if (!q || chat.pending) return;
-  const history = chat.messages.filter(m => !m.error && !m.applyResult).map(m => ({ role:m.role, content:m.content }));
+  const history = chat.messages.filter(m => !m.error && !m.applyResult && !m.note).map(m => ({ role:m.role, content:m.content }));
   history.push({ role:'user', content:q });
   const req = newReq();
   chat.messages.push({ role:'user', content:q });
@@ -390,6 +409,65 @@ $('#send').addEventListener('submit', async ev => {
     if (!r.ok) throw new Error(dispatchError(r.status));
     poll();
   } catch(e){ finish({ error: '送れませんでした: ' + e.message }); }
+});
+// ---- eAIP のデータセットを渡す(2026-12-11、ユーザー指示)
+// AIP-DS の ZIP をビューアのパスワードの鍵で暗号化して aip/incoming/<名前>.enc に置く(main に commit)。
+// 発効日時(名前の EFF、UTC)になると aip-update.yml(毎日 16:07 UTC)が索引と地図のレイヤーを作り直す。
+// 置くには Contents の書き込みが要るので、ふだんのトークン(Actions だけ)とは別の eAIP 用のトークンをその場で入れる(保存しない)。
+const AIP_NAME_RE = /^CN_AIP-DS_EFF(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})_AIRAC(\d{4})_V\d+\.zip$/;
+let aipFile = null;
+async function sealBytes(buf, k = aes){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, k, await gzip(buf));
+  return JSON.stringify({ v:1, kdf:'PBKDF2-SHA256', iter:ITER, salt:b64(enc.encode(SALT)), iv:b64(iv), ct:b64big(new Uint8Array(ct)) });
+}
+function b64big(u8){
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+$('#aipBtn').addEventListener('click', () => { $('#aipFile').value = ''; $('#aipFile').click(); });
+$('#aipFile').addEventListener('change', () => {
+  const f = $('#aipFile').files[0];
+  if (!f) return;
+  const m = f.name.match(AIP_NAME_RE);
+  aipFile = f;
+  $('#aipName').textContent = m ? `${f.name}(AIRAC ${m[6]}・発効 ${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC・${(f.size / 1048576).toFixed(1)}MB)` : f.name;
+  $('#aipMsg').textContent = m ? '' : '名前が AIP-DS の形(CN_AIP-DS_EFF<日時>_AIRAC<番号>_V<版>.zip)ではありません';
+  $('#aipMsg').className = m ? 'msg' : 'msg err';
+  $('#aipSend').disabled = !m;
+  show($('#aipForm'), true);
+  $('#aipTok').focus();
+});
+$('#aipCancel').addEventListener('click', () => { aipFile = null; $('#aipTok').value = ''; show($('#aipForm'), false); });
+$('#aipForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = aipFile, tok = $('#aipTok').value.trim();
+  const m = f && f.name.match(AIP_NAME_RE);
+  if (!m || !tok) { $('#aipMsg').textContent = 'トークンを入れてください'; $('#aipMsg').className = 'msg err'; return; }
+  const say = (t, err) => { $('#aipMsg').textContent = t; $('#aipMsg').className = err ? 'msg err' : 'msg'; };
+  $('#aipSend').disabled = true;
+  try {
+    const raw = new Uint8Array(await f.arrayBuffer());
+    if (raw[0] !== 0x50 || raw[1] !== 0x4b) throw new Error('ZIP ではありません');
+    say('暗号化しています…');
+    const box = await sealBytes(raw);
+    const path = '/contents/aip/incoming/' + encodeURIComponent(f.name) + '.enc';
+    const cur = await gh(path + '?ref=main', {}, tok);
+    if (cur.status === 401) throw new Error('トークンが無効か期限切れです');
+    const sha = cur.ok ? (await cur.json()).sha : undefined;
+    say('送っています…');
+    const r = await gh(path, { method:'PUT', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({
+      message: `AIP: stage ${f.name} (from the Qwen page)`, branch:'main', content: b64big(enc.encode(box)), ...(sha ? { sha } : {}) }) }, tok);
+    if (!r.ok) throw new Error(r.status === 401 ? 'トークンが無効か期限切れです'
+      : (r.status === 403 || r.status === 404) ? 'トークンの権限が足りません(Contents: Read and write、対象リポジトリ geoplot_scheduledQuery)'
+      : 'HTTP ' + r.status);
+    $('#aipTok').value = ''; aipFile = null; show($('#aipForm'), false); say('');
+    chat.messages.push({ role:'assistant', note:true, content:
+      `eAIP のデータセット AIRAC ${m[6]}(${f.name})を受け取りました。\n発効 ${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC になったら(毎日 16:07 UTC に確認)、索引と地図の航空路・ウェイポイントを作り直します。` });
+    await saveChat(); draw();
+  } catch(e){ say('渡せませんでした: ' + e.message, true); }
+  finally { $('#aipSend').disabled = false; }
 });
 $('#newChat').addEventListener('click', async () => {
   if (chat.pending && !confirm('返事を待っています。待つのをやめて新しい会話にしますか?')) return;
