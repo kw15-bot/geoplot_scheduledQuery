@@ -80,6 +80,11 @@ jobs:
           if [ -n "$f" ]; then dec "${f%.enc}" "$RUNNER_TEMP/summary.md"; fi
           dec notam_out/state_active.json "$RUNNER_TEMP/notam_state.json"
           dec msa_out/state.json "$RUNNER_TEMP/msa_state.json"
+          # 2026-12-11: 収集に無い NOTAM は Archive(終わった NOTAM)から探す
+          mkdir -p "$RUNNER_TEMP/notam_archive"
+          for f in $(git ls-tree --name-only FETCH_HEAD notam_out/archive/ | grep -E '\.geojson\.enc$'); do
+            dec "${f%.enc}" "$RUNNER_TEMP/notam_archive/$(basename "${f%.enc}")"
+          done
 
       - name: Qwen が考え中
         env:
@@ -87,8 +92,9 @@ jobs:
           CHAT_BOX: ${{ inputs.box }}
         run: |
           python qwen_chat.py --model "$AI_MODEL" --out "$RUNNER_TEMP/reply.json.enc" --summary-file "$RUNNER_TEMP/summary.md" \
-            --notam-state "$RUNNER_TEMP/notam_state.json" --msa-state "$RUNNER_TEMP/msa_state.json"
-          rm -f "$RUNNER_TEMP"/*_state.json "$RUNNER_TEMP/summary.md"
+            --notam-state "$RUNNER_TEMP/notam_state.json" --msa-state "$RUNNER_TEMP/msa_state.json" \
+            --notam-archive "$RUNNER_TEMP/notam_archive"
+          rm -rf "$RUNNER_TEMP"/*_state.json "$RUNNER_TEMP/summary.md" "$RUNNER_TEMP/notam_archive"
 
       - name: 返事を届ける
         run: bash .github/scripts/chat_push.sh

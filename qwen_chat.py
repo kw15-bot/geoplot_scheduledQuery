@@ -144,6 +144,7 @@ def main(argv=None):
     ap.add_argument("--summary-file", default="")
     ap.add_argument("--notam-state", default="", help="notam_out/state_active.json(平文)。警報の番号が出たら直す案を作る")
     ap.add_argument("--msa-state", default="", help="msa_out/state.json(平文)")
+    ap.add_argument("--notam-archive", default="", help="notam_out/archive を平文に戻したフォルダ(Archive の NOTAM を探す)")
     a = ap.parse_args(argv)
     key = data_crypt.load_key()
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -202,8 +203,13 @@ def main(argv=None):
         elif F.is_plain_paste(req.get("messages")) and re.search(r"(?m)^\s*Q\)", last_user(req)) \
                 and F.notam_not_collected(req.get("messages"), _load(a.notam_state, key)):
             num = F.notam_not_collected(req.get("messages"), _load(a.notam_state, key))
-            print("[chat] notam not collected")
-            reply = f"{num} は収集していません(集めているのは中国周辺の NOTAM だけで、期限切れ・取り消し済みのものは外れます)。"
+            arch = F.find_archived(req.get("messages"), a.notam_archive)      # 2026-12-11: 先に Archive を探す
+            if arch:
+                print("[chat] notam archived")
+                reply = F.paste_summary("notam", arch[0], archived=arch[1])
+            else:
+                print("[chat] notam not collected")
+                reply = f"{num} は収集していません(Archive にもありません。集めているのは中国周辺の NOTAM だけです)。"
         else:
             # 警報の番号が無い会話でも、出てきた航空路・地点名(3文字以上)は AIP の索引から渡す
             aip = F.aip_knowledge("notam", None, messages[-1]["content"], idx)
@@ -214,6 +220,11 @@ def main(argv=None):
             pasted = next((str(m.get("content") or "") for m in reversed((req.get("messages") or [])[-8:])
                            if m.get("role") == "user" and F.parse_points(m.get("content"))), "")
             facts = F.facts_for(pasted, msa_state) if pasted else ""
+            if F.notam_not_collected(req.get("messages"), _load(a.notam_state, key)):
+                arch = F.find_archived(req.get("messages"), a.notam_archive)
+                if arch:
+                    facts = (facts + "\n\n" if facts else "") + "参考(収集の Archive で見つけた NOTAM。これをそのまま使う):\n" \
+                        + F.paste_summary("notam", arch[0], archived=arch[1])
             if facts:
                 messages[0] = {"role": "system", "content": messages[0]["content"] + "\n\n" + facts}
             reply = answer(a.model, messages)
