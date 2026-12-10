@@ -1,6 +1,6 @@
 name: English NAVWARN samples
 # 2026-12-10: 英語版の航行警報の書き方を学ぶための実例集め(手動で1回起動)。dev/en_sample.py。
-# 結果は暗号化して samples ブランチへ。海事局への負荷を抑えるため、収集と同じ組で順番に動かす。
+# 結果は暗号化して samples ブランチへ。海事局への負荷を抑えるため、1件ずつ間を空けて取る。
 on:
   workflow_dispatch:
     inputs:
@@ -12,8 +12,9 @@ on:
 permissions:
   contents: write
 
+# data は書かないので収集の組には入れない(組に入れると、待っている間に次の収集が来て取り消される)
 concurrency:
-  group: msa-scrape
+  group: en-sample
   cancel-in-progress: false
 
 jobs:
