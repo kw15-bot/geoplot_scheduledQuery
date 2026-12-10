@@ -80,11 +80,13 @@ body{
 .qwen-panel iframe{width:100%;height:100%;border:0;display:block;background:#faf9f5;}
 body.qwen-open .qwen-panel{display:block;}
 @media (min-width:1101px){ body.qwen-open .app{width:calc(100vw - 376px);} }
-@media (max-width:1100px){
+/* v5.8.5: スマホの横向き(高さ600px以下の横長)は縦積みにせず PC と同じ横並びにする(ユーザー指示)。
+   縦積みは「幅1100px以下 かつ (縦向き または 高さ601px以上)」のときだけ */
+@media (max-width:1100px) and (orientation:portrait), (max-width:1100px) and (min-height:601px){
   .qwen-panel{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:55vh;box-shadow:0 -6px 18px rgba(0,0,0,.22);}
   body.qwen-open .app{padding-bottom:calc(55vh + 16px);}
 }
-@media (max-width:1100px){
+@media (max-width:1100px) and (orientation:portrait), (max-width:1100px) and (min-height:601px){
   .app.mode-auto,.app.mode-manual,.app.mode-notam,.app.mode-news{grid-template-columns:1fr;}
   .app{grid-template-rows:52px auto 46vh auto; overflow-y:auto; height:auto; min-height:100vh;}
   html,body{overflow:auto;}
