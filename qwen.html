@@ -15,6 +15,9 @@
   起動に要るトークン(fine-grained、このリポジトリだけ・Actions の読み書き)は、利用者が自分で作ってここに入れる。
   端末の localStorage に、パスワードで暗号化して保存する(Claude やリポジトリには渡らない)。会話も同じく暗号化して端末に保存。
   パスワード: ビューアから開いたときは引き継ぐ(sessionStorage、読んだらすぐ消す)。直接開いたときは入力(保存しない)。
+  2026-12-10: ビューアの緑の点で、地図の右(スマホは下半分)に開くパネルの中に読み込まれる(?embed=1、閉じるは親に postMessage)。
+  さらに「Qwen のパスワード」を毎回入れる(ページには PBKDF2 のハッシュだけを置く)。トークンと会話の保存は
+  「ビューアのパスワード + Qwen のパスワード」から作った鍵で暗号化するので、Qwen のパスワードが無いと端末の保存からも使えない。
 -->
 <style>
 :root{
@@ -72,13 +75,15 @@ a{color:var(--accent-dark);}
 .btn.sub{background:#fff;color:var(--dim);border-color:var(--line2);}
 .prop .st{font-size:12.5px;color:var(--dim);}
 .hidden{display:none !important;}
+body.embed .card{margin-top:24px;}
 </style>
 </head>
 <body>
 <div class="top">
   <span class="dot"></span><h1>Qwen との会話</h1>
   <button type="button" id="newChat" class="hidden">新しい会話</button>
-  <a href="geoplot-mil.html">地図へ</a>
+  <a href="geoplot-mil.html" id="toMap">地図へ</a>
+  <button type="button" id="closePanel" class="hidden" aria-label="閉じる">閉じる</button>
 </div>
 
 <div class="wrap">
@@ -90,6 +95,14 @@ a{color:var(--accent-dark);}
     <div class="msg" id="gateMsg"></div>
   </form>
 
+  <form class="card hidden" id="cgate" autocomplete="off">
+    <h2>Qwen のパスワード</h2>
+    <p>Qwen との会話を開くためのパスワードを入れてください。</p>
+    <input id="cpw" type="password" autocomplete="off" required>
+    <button class="btn" type="submit">開く</button>
+    <div class="msg" id="cgateMsg"></div>
+  </form>
+
   <form class="card hidden" id="setup" autocomplete="off">
     <h2>はじめに: GitHub のトークン</h2>
     <p>Qwen は GitHub Actions の中で動きます。このページから起動するためのトークンを1回だけ作ってください(無料)。</p>
@@ -99,7 +112,7 @@ a{color:var(--accent-dark);}
       <li>Permissions → Repository permissions → <b>Actions: Read and write</b>(ほかはそのまま)</li>
       <li>期限を決めて作成し、表示された文字列をここに貼る</li>
     </ol>
-    <p>トークンはこの端末の中にだけ、パスワードで暗号化して保存します。</p>
+    <p>トークンはこの端末の中にだけ、2つのパスワードで暗号化して保存します。</p>
     <input id="tok" type="password" placeholder="github_pat_…" required>
     <button class="btn" type="submit">保存</button>
     <div class="msg" id="setupMsg"></div>
@@ -129,11 +142,15 @@ const REPO = 'kw15-bot/geoplot_scheduledQuery';
 const API = 'https://api.github.com/repos/' + REPO;
 const WORKFLOW = 'qwen-chat.yml';
 const SALT = 'geoplot_scheduledQuery/data-v1', ITER = 300000;   // data_crypt.py と同じ
-const LS_TOK = 'qwenTok', LS_CHAT = 'qwenChat', SS_KEY = 'qwenKey';
+const LS_TOK = 'qwenTok', LS_CHAT = 'qwenChat', SS_KEY = 'qwenKey';         // 旧(ビューアのパスワードだけで暗号化)
+const LS_TOK2 = 'qwenTok2', LS_CHAT2 = 'qwenChat2';                            // 2026-12-10〜: 2つのパスワードで暗号化
+const CHAT_PW_SALT = 'geoplot_scheduledQuery/qwen-chat-v1', CHAT_PW_ITER = 200000;
+const CHAT_PW_HASH = 'a44e4f5f0d46824c51ce3f0798d27bf899866839e61c1059d29895e12cf283eb';
+const EMBED = new URLSearchParams(location.search).has('embed');
 const $ = s => document.querySelector(s);
 const show = (el, on) => el.classList.toggle('hidden', !on);
 
-let key = null, aes = null, token = null;
+let key = null, aes = null, token = null, store = null;   // store: 端末の保存用の鍵(2つのパスワードから)
 let chat = { messages: [], pending: null };
 let pollTimer = null;
 
@@ -148,29 +165,36 @@ async function makeKey(k){
   return crypto.subtle.deriveKey({ name:'PBKDF2', hash:'SHA-256', salt:enc.encode(SALT), iterations:ITER },
     base, { name:'AES-GCM', length:256 }, false, ['encrypt', 'decrypt']);
 }
-async function seal(text){
+async function seal(text, k = aes){
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, aes, await gzip(enc.encode(text)));
+  const ct = await crypto.subtle.encrypt({ name:'AES-GCM', iv }, k, await gzip(enc.encode(text)));
   return JSON.stringify({ v:1, kdf:'PBKDF2-SHA256', iter:ITER, salt:b64(enc.encode(SALT)), iv:b64(iv), ct:b64(ct) });
 }
-async function open_(boxText){
+async function open_(boxText, k = aes){
   const box = JSON.parse(boxText);
   if (box.salt !== b64(enc.encode(SALT)) || box.iter !== ITER) throw new Error('形が違う');
   if (box.v === 2 && Array.isArray(box.chunks)){
     const parts = [];
     for (const c of box.chunks){
       const raw = b64bytes(c);
-      parts.push(await gunzip(await crypto.subtle.decrypt({ name:'AES-GCM', iv:raw.slice(0, 12) }, aes, raw.slice(12))));
+      parts.push(await gunzip(await crypto.subtle.decrypt({ name:'AES-GCM', iv:raw.slice(0, 12) }, k, raw.slice(12))));
     }
     return dec.decode(await new Blob(parts).arrayBuffer());
   }
-  return dec.decode(await gunzip(await crypto.subtle.decrypt({ name:'AES-GCM', iv:b64bytes(box.iv) }, aes, b64bytes(box.ct))));
+  return dec.decode(await gunzip(await crypto.subtle.decrypt({ name:'AES-GCM', iv:b64bytes(box.iv) }, k, b64bytes(box.ct))));
 }
 
 // ---- 端末への保存(暗号化して localStorage)
-async function saveChat(){ try { localStorage.setItem(LS_CHAT, await seal(JSON.stringify(chat))); } catch(e){} }
+async function saveChat(){ try { localStorage.setItem(LS_CHAT2, await seal(JSON.stringify(chat), store)); } catch(e){} }
 async function loadChat(){
-  try { const s = localStorage.getItem(LS_CHAT); if (s) chat = JSON.parse(await open_(s)); } catch(e){ chat = { messages: [], pending: null }; }
+  try {
+    const s = localStorage.getItem(LS_CHAT2);
+    if (s) chat = JSON.parse(await open_(s, store));
+    else {                                   // 旧い保存(ビューアのパスワードだけ)から移す
+      const o = localStorage.getItem(LS_CHAT);
+      if (o){ chat = JSON.parse(await open_(o)); await saveChat(); localStorage.removeItem(LS_CHAT); }
+    }
+  } catch(e){ chat = { messages: [], pending: null }; }
 }
 
 // ---- パスワード
@@ -195,8 +219,31 @@ $('#gate').addEventListener('submit', async ev => {
   catch(e){ key = aes = null; $('#gateMsg').textContent = 'パスワードが違います'; $('#gateMsg').className = 'msg err'; }
 });
 
-async function afterKey(){
-  try { const s = localStorage.getItem(LS_TOK); if (s) token = await open_(s); } catch(e){ token = null; }
+function afterKey(){ show($('#cgate'), true); $('#cpw').focus(); }
+const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+async function chatPwOk(pw){
+  const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name:'PBKDF2', hash:'SHA-256', salt:enc.encode(CHAT_PW_SALT), iterations:CHAT_PW_ITER }, base, 256);
+  return hex(bits) === CHAT_PW_HASH;
+}
+$('#cgate').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const pw = $('#cpw').value;
+  $('#cgateMsg').textContent = '確かめています…'; $('#cgateMsg').className = 'msg';
+  if (!(await chatPwOk(pw))){ $('#cgateMsg').textContent = 'パスワードが違います'; $('#cgateMsg').className = 'msg err'; return; }
+  $('#cpw').value = ''; $('#cgateMsg').textContent = ''; show($('#cgate'), false);
+  store = await makeKey(key + '\u0000qwen:' + pw);
+  afterChatPw();
+});
+async function afterChatPw(){
+  try {
+    const s = localStorage.getItem(LS_TOK2);
+    if (s) token = await open_(s, store);
+    else {                                   // 旧い保存(ビューアのパスワードだけ)から移す
+      const o = localStorage.getItem(LS_TOK);
+      if (o){ token = await open_(o); localStorage.setItem(LS_TOK2, await seal(token, store)); localStorage.removeItem(LS_TOK); }
+    }
+  } catch(e){ token = null; }
   if (!token){ show($('#setup'), true); return; }
   await loadChat();
   openChat();
@@ -211,7 +258,7 @@ $('#setup').addEventListener('submit', async ev => {
     const r = await gh('/actions/workflows/' + WORKFLOW, {}, t);
     if (!r.ok) throw new Error(r.status === 404 ? 'リポジトリかワークフローが見えない(トークンの対象リポジトリを確認)' : 'HTTP ' + r.status);
     token = t; $('#tok').value = '';
-    localStorage.setItem(LS_TOK, await seal(t));
+    localStorage.setItem(LS_TOK2, await seal(t, store)); localStorage.removeItem(LS_TOK);
     show($('#setup'), false);
     await loadChat(); openChat();
   } catch(e){ $('#setupMsg').textContent = 'トークンを使えません: ' + e.message; $('#setupMsg').className = 'msg err'; }
@@ -369,6 +416,11 @@ async function poll(){
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && chat.pending) poll(); });
 
+if (EMBED){
+  document.body.classList.add('embed');
+  show($('#toMap'), false); show($('#closePanel'), true);
+  $('#closePanel').addEventListener('click', () => parent.postMessage({ qwen: 'close' }, location.origin));
+}
 start();
 </script>
 </body>
