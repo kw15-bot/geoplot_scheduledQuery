@@ -101,8 +101,9 @@ def _norm_id(s):
     return re.sub(r"\s+", "", s)
 
 
-def find_target(messages, active, state):
-    """会話(新しい利用者の発言から順に)に出てくる警報の番号 → ("notam"|"navwarn", key, rec)。無ければ None。"""
+def find_target(messages, active, state, archive_dir=None):
+    """会話(新しい利用者の発言から順に)に出てくる警報の番号 → ("notam"|"navwarn", key, rec)。無ければ None。
+    2026-12-11: NOTAM が収集(Active・Upcoming)に無ければ、Archive(archive_dir)も探す(key は "archive:…")。"""
     for m in reversed([m for m in messages if m.get("role") == "user"]):
         t = str(m.get("content") or "")
         ids = [(_norm_id(g[1]), g[2]) for g in NAVWARN_RE.finditer(t)]
@@ -122,6 +123,10 @@ def find_target(messages, active, state):
             if hits:
                 k, r = max(hits, key=lambda kv: str(kv[1].get("last_updated") or ""))
                 return "notam", k, r
+            if archive_dir:
+                found = find_archived([{"role": "user", "content": t}], archive_dir)
+                if found:
+                    return "notam", found[0]["_key"], found[0]
     return None
 
 
@@ -229,7 +234,8 @@ def context_for(kind, rec, aip=None):
                 lines.append(f"- 区域{i}: 多角形 " + " → ".join(f"({j}) {fmt_pt(p['lat'], p['lon'])}" for j, p in enumerate(g, 1)))
     iss = issues_of(kind, rec)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
-    lines.append("地図での表示: " + ("非表示(会話で非表示にした)" if is_hidden(kind, rec) else "表示中"))
+    lines.append("地図での表示: " + (f"Archive({rec['_archived']}。図形は直せる・非表示にはできない)" if rec.get("_archived")
+                                    else "非表示(会話で非表示にした)" if is_hidden(kind, rec) else "表示中"))
     if aip and aip.get("lines"):
         lines += aip["lines"]
     return "\n".join(lines)
@@ -723,6 +729,8 @@ def propose(kind, key, rec, edit, user_text, req, model="", aip=None, idx=None):
     if not edit or edit.get("action") in (None, "none"):
         return None
     if edit.get("action") in ("hide", "unhide"):
+        if str(key).startswith("archive:"):
+            raise Rejected("Archive の NOTAM は非表示・表示の切り替えはできない(図形の直しだけ)")
         return propose_visibility(kind, key, rec, edit["action"], user_text, req, model)
     names = dict((aip or {}).get("names") or {})
     shapes, what = edit_to_shapes(kind, rec, edit)
@@ -1476,6 +1484,8 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
     adding = prop["kind"] == "navwarn_add"
     kind = "navwarn" if prop["kind"] in ("navwarn_add", "navwarn_cancel") else prop["kind"]
     w = Path(worktree)
+    if kind == "notam" and str(prop.get("key") or "").startswith("archive:"):
+        return apply_archive(prop, w, apply_req, key, now, push, log)
     st_path, gj_path = FILES[kind]
     for attempt in range(6):
         if push:
@@ -1537,6 +1547,48 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
         r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
         if r.returncode == 0:
             return f"{prop['id']} を{verb}して公開しました(地図に反映されるまで最大10分ほど)"
+        log(f"[apply] push に失敗、やり直し {attempt + 1}")
+    raise Rejected("data ブランチへの書き込みが混み合って失敗した。もう一度押してください")
+
+
+def apply_archive(prop, w, apply_req, key, now, push=True, log=print):
+    """2026-12-11: Archive(notam_out/archive/notam_YYYY-MM.geojson)の NOTAM の図形を直す。その月のファイルの
+    その feature の geometry と geometry_source・qline_offset_nm を書き換え、chat_fix に会話の記録を残す。"""
+    _a, fname, nms_id = str(prop["key"]).split(":", 2)
+    if not re.fullmatch(r"notam_\d{4}-\d{2}\.geojson", fname):
+        raise Rejected("Archive のファイル名が変")
+    rel = f"notam_out/archive/{fname}"
+    for attempt in range(6):
+        if push:
+            _git(w, "fetch", "-q", "origin", "data")
+            _git(w, "reset", "-q", "--hard", "FETCH_HEAD")
+        path = w / (rel + ".enc")
+        if not path.exists():
+            raise Rejected("その NOTAM の Archive が無い(古くなって消えた可能性)")
+        fc = json.loads(data_crypt.decrypt_bytes(path.read_bytes(), key))
+        feat = next((f for f in fc.get("features") or [] if str(f["properties"].get("nms_id")) == nms_id), None)
+        if feat is None:
+            raise Rejected("その NOTAM が Archive に無い")
+        rec = archive_rec(feat, rel)
+        if text_hash("notam", rec) != prop["text_hash"]:
+            raise Rejected("その NOTAM の本文が変わった。もう一度頼んでください")
+        if (feat["properties"].get("chat_fix") or {}).get("chat_req") == prop["req"]:
+            return "この案はもう当ててあります"
+        _rings, parts = build("notam", rec, prop["shapes"], prop["user_text"], prop.get("names"))
+        apply_to("notam", rec, parts, {})
+        feat["geometry"] = rec["geometry"]
+        feat["properties"].update(geometry_source=rec["geometry_source"], qline_offset_nm=rec.get("qline_offset_nm"),
+                                  chat_fix={"by": "chat", "chat_req": prop["req"], "at": now.isoformat(timespec="seconds"),
+                                            "shapes": prop["desc"], "model": prop.get("model", "")})
+        text = json.dumps(fc, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"   # 収集(write_if_changed)と同じ形
+        path.write_bytes(data_crypt.encrypt_bytes(text.encode("utf-8"), key))
+        if not push:
+            return f"{prop['id']} を直しました(Archive)"
+        _git(w, "add", rel + ".enc")
+        _git(w, "commit", "-q", "-m", f"Chat fix {prop['id']} in archive ({apply_req}) [skip ci]")
+        r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
+        if r.returncode == 0:
+            return f"{prop['id']} を直して公開しました(Archive。地図に反映されるまで最大10分ほど)"
         log(f"[apply] push に失敗、やり直し {attempt + 1}")
     raise Rejected("data ブランチへの書き込みが混み合って失敗した。もう一度押してください")
 
@@ -1603,13 +1655,14 @@ def paste_summary(kind, rec, now=None, archived=None):
     """2026-12-11(ユーザー指示「航行警報と反応を揃えて」): 収集済みの警報の本文だけが貼られたときの返事。NOTAM も航行警報も同じ形で、
     収集済みか・地図での状態・有効期間・図形(本文の座標どおりか)・点検のエラーを、決まった手順で書く。"""
     now = now or dt.datetime.now(dt.timezone.utc)
+    archived = archived or rec.get("_archived")
     if kind == "notam":
         name = rec.get("number")
         status = "会話で非表示にしている" if is_hidden(kind, rec) else _STATUS_NOTAM_JA.get(C.status_of(rec, now), "")
         extra = f"・{rec['ref_number']} を置き換え" if rec.get("type") == "R" and rec.get("ref_number") else ""
         head = f"{name} は収集済みです({rec.get('icao_location') or rec.get('location') or ''}{extra})。今は{status}。"
         if archived:
-            head = f"{name} は Archive(終わった NOTAM の保管)にあります({rec.get('icao_location') or ''})。{archived}。"
+            head = f"{name} は Archive(終わった NOTAM の保管)にあります({rec.get('icao_location') or ''}{extra})。{archived}。"
         s, e = C.parse_dt(rec.get("effective_start")), C.effective_end(rec)
         span = _span_ja(s, e) if s else ""
     else:
@@ -1647,7 +1700,7 @@ def paste_summary(kind, rec, now=None, archived=None):
                          f"{len(miss)}点が図形に入っていません: " + " / ".join(fmt_pt(*p) for p in miss[:6])))
     iss = issues_of(kind, rec, now)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
-    lines.append("Archive の NOTAM は会話では直せません(地図の NOTAM の Archive で見られます)。" if archived
+    lines.append("形がおかしければ、正しい順番を教えてください。直す案を作ります(Archive の図形も直せます)。" if archived
                  else "形や期間がおかしければ、正しい順番・期間を教えてください。直す案を作ります。")
     return "\n".join(lines)
 
@@ -1682,7 +1735,7 @@ def find_archived(messages, archive_dir):
         return None
     num, yy = ids[0]
     loc = re.search(r"A\)\s*([A-Z]{4})", last.upper())
-    best = None
+    best = best_path = None
     for path in sorted(Path(archive_dir).glob("notam_*.geojson"), reverse=True):     # 新しい月から
         try:
             fc = json.loads(path.read_text(encoding="utf-8"))
@@ -1696,18 +1749,26 @@ def find_archived(messages, archive_dir):
             if loc and p.get("icao_location") and p["icao_location"] != loc[1]:
                 continue
             if not best or str(p.get("last_updated") or "") > str(best["properties"].get("last_updated") or ""):
-                best = f
+                best, best_path = f, path
         if best:
             break
     if not best:
         return None
-    p = best["properties"]
+    return archive_rec(best, best_path)
+
+
+def archive_rec(feat, path):
+    """Archive の feature → 会話で扱う rec(state_active の形に寄せる)。rec["_key"] = "archive:<ファイル名>:<nms_id>"。"""
+    p = feat["properties"]
     raw = str(p.get("raw_text") or "")
     ref = re.search(r"NOTAM[RC]\s+([A-Z]\d{4}/\d{2})", raw)
+    q = re.search(r"Q\)\s*[A-Z]{4}/[^/]*/[^/]*/[^/]*/[^/]*/\d{3}/\d{3}/(\d{4}[NS]\d{5}[EW])", raw)
     rec = {"number": p.get("number"), "type": p.get("notam_type"), "ref_number": ref[1] if ref else None,
            "icao_location": p.get("icao_location"), "icao_text": raw, "text": raw, "q_code": p.get("q_code"),
            "effective_start": p.get("valid_start"), "effective_end": p.get("valid_end"),
-           "geometry": best.get("geometry"), "geometry_source": p.get("geometry_source")}
+           "coordinates": q[1] if q else None,
+           "geometry": feat.get("geometry"), "geometry_source": p.get("geometry_source"),
+           "_key": f"archive:{Path(path).name}:{p.get('nms_id')}"}
     end = str(p.get("valid_end") or "")[:16].replace("T", " ")
     st = p.get("status")
     if st == "cancelled":
@@ -1715,4 +1776,5 @@ def find_archived(messages, archive_dir):
         why += f"({end} UTC まで)" if end else ""
     else:
         why = f"期限切れ({end} UTC に終了)" if end else "期限切れ"
+    rec["_archived"] = why
     return rec, why

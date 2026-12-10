@@ -161,7 +161,8 @@ def main(argv=None):
         msa_state = _load(a.msa_state, key)
         cancel = F.find_cancel_candidate(req.get("messages") or [], msa_state)
         add = None if cancel else F.find_add_candidate(req.get("messages") or [], msa_state)
-        target = None if (add or cancel) else F.find_target(req.get("messages") or [], _load(a.notam_state, key), msa_state)
+        target = None if (add or cancel) else F.find_target(req.get("messages") or [], _load(a.notam_state, key), msa_state,
+                                                                archive_dir=a.notam_archive)
         user_text = "\n".join(str(m.get("content") or "") for m in req.get("messages") or [] if m.get("role") == "user")
         t0 = time.time()
         res = {"req": req_id, "model": Path(a.model).name, "at": at}
