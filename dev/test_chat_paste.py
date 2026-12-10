@@ -46,5 +46,24 @@ class T(unittest.TestCase):
         self.assertIsNone(F.notam_not_collected(msgs, {"x": rec([A, B, D, C_, A])}))
 
 
+class Archive(unittest.TestCase):
+    def test_find_archived(self):
+        import json, tempfile
+        feat = {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[A, B, D, C_, A]]},
+                "properties": {"number": "G5429/26", "notam_type": "R", "icao_location": "ZGSZ", "raw_text": TXT,
+                               "status": "cancelled", "ended_by": "G6000/26", "valid_start": "2026-12-10T02:03:00+00:00",
+                               "valid_end": "2026-12-11T00:00:00+00:00", "geometry_source": "text-polygon",
+                               "last_updated": "2026-12-10T02:19:00.000Z"}}
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "notam_2026-12.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": [feat]}))
+            rec, why = F.find_archived([{"role": "user", "content": TXT}], d)
+            self.assertIn("G6000/26 で取り消し済み", why)
+            s = F.paste_summary("notam", rec, NOW, archived=why)
+            self.assertIn("Archive", s)
+            self.assertIn("G2299/26", F.paste_summary("notam", rec, NOW) )
+            self.assertIn("すべて図形に入っています", s)
+            self.assertIsNone(F.find_archived([{"role": "user", "content": "A0001/26 NOTAMN\nQ)ZGZU"}], d))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1599,7 +1599,7 @@ def _span_ja(start, end):
     return f"{f(start)}〜{f(end) if end else '(終わり未定)'} UTC(北京時間 {f(start + bj)}〜{f(end + bj) if end else ''})"
 
 
-def paste_summary(kind, rec, now=None):
+def paste_summary(kind, rec, now=None, archived=None):
     """2026-12-11(ユーザー指示「航行警報と反応を揃えて」): 収集済みの警報の本文だけが貼られたときの返事。NOTAM も航行警報も同じ形で、
     収集済みか・地図での状態・有効期間・図形(本文の座標どおりか)・点検のエラーを、決まった手順で書く。"""
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -1608,6 +1608,8 @@ def paste_summary(kind, rec, now=None):
         status = "会話で非表示にしている" if is_hidden(kind, rec) else _STATUS_NOTAM_JA.get(C.status_of(rec, now), "")
         extra = f"・{rec['ref_number']} を置き換え" if rec.get("type") == "R" and rec.get("ref_number") else ""
         head = f"{name} は収集済みです({rec.get('icao_location') or rec.get('location') or ''}{extra})。今は{status}。"
+        if archived:
+            head = f"{name} は Archive(終わった NOTAM の保管)にあります({rec.get('icao_location') or ''})。{archived}。"
         s, e = C.parse_dt(rec.get("effective_start")), C.effective_end(rec)
         span = _span_ja(s, e) if s else ""
     else:
@@ -1645,7 +1647,8 @@ def paste_summary(kind, rec, now=None):
                          f"{len(miss)}点が図形に入っていません: " + " / ".join(fmt_pt(*p) for p in miss[:6])))
     iss = issues_of(kind, rec, now)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
-    lines.append("形や期間がおかしければ、正しい順番・期間を教えてください。直す案を作ります。")
+    lines.append("Archive の NOTAM は会話では直せません(地図の NOTAM の Archive で見られます)。" if archived
+                 else "形や期間がおかしければ、正しい順番・期間を教えてください。直す案を作ります。")
     return "\n".join(lines)
 
 
@@ -1668,3 +1671,48 @@ def notam_not_collected(messages, active):
             return num
         return None
     return None
+
+
+def find_archived(messages, archive_dir):
+    """2026-12-11(ユーザー指示「アーカイブの場合は Archive 検索から」): 新しい利用者の発言の NOTAM 番号を、収集の Archive
+    (notam_out/archive/notam_YYYY-MM.geojson、平文に戻したもの)で探す。見つかれば (rec, 状態の説明)。無ければ None。"""
+    last = next((str(m.get("content") or "") for m in reversed(messages or []) if m.get("role") == "user"), "")
+    ids = [(g[1], g[2]) for g in NOTAM_RE.finditer(last.upper())]
+    if not ids or not archive_dir or not Path(archive_dir).is_dir():
+        return None
+    num, yy = ids[0]
+    loc = re.search(r"A\)\s*([A-Z]{4})", last.upper())
+    best = None
+    for path in sorted(Path(archive_dir).glob("notam_*.geojson"), reverse=True):     # 新しい月から
+        try:
+            fc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for f in fc.get("features") or []:
+            p = f.get("properties") or {}
+            n = str(p.get("number") or "")
+            if n.split("/")[0] != num or (yy and not n.endswith("/" + yy)) or p.get("notam_type") == "C":
+                continue
+            if loc and p.get("icao_location") and p["icao_location"] != loc[1]:
+                continue
+            if not best or str(p.get("last_updated") or "") > str(best["properties"].get("last_updated") or ""):
+                best = f
+        if best:
+            break
+    if not best:
+        return None
+    p = best["properties"]
+    raw = str(p.get("raw_text") or "")
+    ref = re.search(r"NOTAM[RC]\s+([A-Z]\d{4}/\d{2})", raw)
+    rec = {"number": p.get("number"), "type": p.get("notam_type"), "ref_number": ref[1] if ref else None,
+           "icao_location": p.get("icao_location"), "icao_text": raw, "text": raw, "q_code": p.get("q_code"),
+           "effective_start": p.get("valid_start"), "effective_end": p.get("valid_end"),
+           "geometry": best.get("geometry"), "geometry_source": p.get("geometry_source")}
+    end = str(p.get("valid_end") or "")[:16].replace("T", " ")
+    st = p.get("status")
+    if st == "cancelled":
+        why = f"{p.get('ended_by')} で取り消し済み" if p.get("ended_by") else "取り消し済み"
+        why += f"({end} UTC まで)" if end else ""
+    else:
+        why = f"期限切れ({end} UTC に終了)" if end else "期限切れ"
+    return rec, why
