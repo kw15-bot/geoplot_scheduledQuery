@@ -572,10 +572,26 @@ def apply_to(kind, rec, parts, meta):
         rec["qline_offset_nm"] = round(C.nm_between(mid, qc), 1) if qc else None
     else:
         import msa_scraper as M
-        first = next((p for g in rec.get("groups") or [] for p in g), {})
-        st, en = first.get("start", 0), first.get("end", 0)
+        old_groups = rec.get("groups") or []
+        old_gv = rec.get("group_validity") or []
+        old_c = [(sum(q["lat"] for q in g) / len(g), sum(q["lon"] for q in g) / len(g)) for g in old_groups if g]
+
+        def near(p):
+            """2026-12-10: 直した区域ごとに、いちばん近い元の区域の番号(区域ごとの有効期間を引き継ぐため)。"""
+            if not old_c:
+                return None
+            if len(parts) == len(old_c):
+                return parts.index(p)
+            c = p.get("center") or (sum(q[0] for q in p["points"]) / len(p["points"]), sum(q[1] for q in p["points"]) / len(p["points"]))
+            return min(range(len(old_c)), key=lambda i: (old_c[i][0] - c[0]) ** 2 + (old_c[i][1] - c[1]) ** 2)
+
         groups = []
+        src_idx = []
         for p in parts:
+            i = near(p)
+            src_idx.append(i)
+            first = old_groups[i][0] if i is not None and old_groups[i] else {}
+            st, en = first.get("start", 0), first.get("end", 0)
             if p["kind"] == "circle":
                 groups.append(M._circle_ring_points(p["center"][0], p["center"][1], p["r_nm"] * 1.852,
                                                     p["label"] + "の円(会話で修正)", st, en))
@@ -590,12 +606,14 @@ def apply_to(kind, rec, parts, meta):
                                for q in p["points"]])
         rec["groups"] = groups
         rec["points"] = [q for g in groups for q in g]
-        if rec.get("raw_text"):
-            gv = M.assign_group_validities(rec["raw_text"], groups)
-            if any(gv):
-                rec["group_validity"] = gv
-            else:
-                rec.pop("group_validity", None)
+        gv = M.assign_group_validities(rec["raw_text"], groups) if rec.get("raw_text") else []
+        if not any(gv) and any(old_gv):
+            # 読み直しで割り当てられないときは、元の区域の期間をそのまま引き継ぐ
+            gv = [old_gv[i] if i is not None and i < len(old_gv) else None for i in src_idx]
+        if any(gv):
+            rec["group_validity"] = gv
+        else:
+            rec.pop("group_validity", None)
     rec["ai"] = {"status": "accepted", "source": "chat", **meta}
 
 

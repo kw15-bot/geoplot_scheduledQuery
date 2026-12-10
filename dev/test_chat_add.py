@@ -117,6 +117,21 @@ class ChatAddTest(unittest.TestCase):
         self.assertIn("chat-en:粤航警0461/26", state)
         self.assertEqual(gj["features"][0]["properties"]["valid_start"], "2026-12-12T00:00:00+00:00")
 
+    def test_fix_keeps_area_validity(self):
+        """会話で区域を直しても、区域ごとの有効期間は元の区域から引き継ぐ(2026-12-10)。"""
+        sq = lambda la, lo: [{"lat": la + a, "lon": lo + b, "start": 0, "end": 0} for a, b in ((0, 0), (0, .2), (.2, .2), (.2, 0))]
+        gv = [{"start": "2026-12-12T00:00:00+00:00", "end": "2026-12-12T09:00:00+00:00"},
+              {"start": "2026-12-13T00:00:00+00:00", "end": "2026-12-13T09:00:00+00:00"}]
+        rec = {"own_id": "粤航警1/26", "military": True, "groups": [sq(20, 110), sq(21, 111)], "group_validity": gv, "raw_text": ""}
+        shapes = F.current_shapes("navwarn", rec)
+        _r, parts = F.build("navwarn", rec, shapes, "", {})
+        F.apply_to("navwarn", rec, parts, {})
+        self.assertEqual(rec["group_validity"], gv)
+        # 1つ目の区域を消しても、残った区域は自分の期間のまま
+        _r, parts = F.build("navwarn", rec, shapes[1:], "", {})
+        F.apply_to("navwarn", rec, parts, {})
+        self.assertEqual(rec["group_validity"], [gv[1]])
+
 
 if __name__ == "__main__":
     unittest.main()
