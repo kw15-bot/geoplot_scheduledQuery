@@ -228,6 +228,7 @@ def context_for(kind, rec, aip=None):
                 lines.append(f"- 区域{i}: 多角形 " + " → ".join(f"({j}) {fmt_pt(p['lat'], p['lon'])}" for j, p in enumerate(g, 1)))
     iss = issues_of(kind, rec)
     lines.append("点検のエラー: " + ("、".join(iss) if iss else "なし"))
+    lines.append("地図での表示: " + ("非表示(会話で非表示にした)" if is_hidden(kind, rec) else "表示中"))
     if aip and aip.get("lines"):
         lines += aip["lines"]
     return "\n".join(lines)
@@ -365,7 +366,7 @@ EDIT_SCHEMA = {
     "properties": {
         "reply": {"type": "string"},
         "edit": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["none", "remove_points", "reorder", "add_point", "move_point", "redraw"]},
+            "action": {"type": "string", "enum": ["none", "remove_points", "reorder", "add_point", "move_point", "redraw", "hide", "unhide"]},
             "area": {"type": "integer"},
             "indices": {"type": "array", "items": {"type": "integer"}, "maxItems": 40},
             "order": {"type": "array", "items": {"type": "integer"}, "maxItems": 60},
@@ -402,6 +403,8 @@ EDIT_RULES = """
   多角形 {"kind":"polygon","points":[座標,...]}、円 {"kind":"circle","center":座標,"radius":数,"unit":"NM"|"KM"|"M"}、
   帯 {"kind":"band","points":[座標,...],"each_side":数,"unit":...}、扇形 {"kind":"sector","center":座標,"radius":数,"unit":...,"from_deg":数,"to_deg":数}、
   線 {"kind":"line","points":[座標,...]}、航空路の区間 {"kind":"route","route":"W66","from":地点名,"to":地点名}(線は航空路に沿って作られる)。
+- 警報を丸ごと地図から消す(非表示にする)ように頼まれたら {"action":"hide"}。非表示のものを戻すように頼まれたら {"action":"unhide"}。
+  データは消さず、表示だけを切り替える(本文が出し直されたら自動で表示に戻る)。
 - 「AIP の地点」「航空路」に出てくる地点は、座標の代わりに名前(例 PDO、KILOT)で書いてよい。AIP に無い地点名は使わない。
 - 座標は「本文の座標」「今の図形」「利用者の言葉」に出てくるものだけを、上と同じ書き方(例 30-12.30N 120-30.00E)で写す。作らない。
   「n番目の点」は今の図形の (n) の点のこと。(n) の番号そのものは書かない。
@@ -426,6 +429,9 @@ EDIT_EXAMPLES = [
      "辽航警1 は半径5海里の円だよ。直して",
      {"reply": "38-10.00N 121-20.00E を中心とする半径5海里の円で描く案です。",
       "edit": {"action": "redraw", "shapes": [{"kind": "circle", "center": "38-10.00N 121-20.00E", "radius": 5, "unit": "NM"}]}}),
+    ("対象の警報: 辽航警2/26(航行警報)\n本文:\n...\n今の図形:\n- 区域1: 多角形 ...\n点検のエラー: なし\n地図での表示: 表示中",
+     "辽航警2 は地図から消して",
+     {"reply": "辽航警2/26 を地図から非表示にする案です(データは残り、戻すこともできます)。", "edit": {"action": "hide"}}),
     ("対象の警報: X1000/26(NOTAM)\n本文:\n...\n今の図形:\n- 図形1: 多角形 ...\n点検のエラー: なし",
      "X1000 ってどういう警報？",
      {"reply": "本文によると…(説明)。図形の直しは頼まれていないので、変えません。", "edit": {"action": "none"}}),
@@ -688,11 +694,35 @@ def edit_to_shapes(kind, rec, edit):
     return cur, (f"図形{area}の" if len(cur) > 1 else "") + what
 
 
+def is_hidden(kind, rec):
+    """会話で非表示にした警報か(本文が変わっていれば False = 自動で表示に戻る)。"""
+    h = (rec or {}).get("hidden") or {}
+    return bool(h.get("text_hash")) and h["text_hash"] == text_hash(kind, rec)
+
+
+def propose_visibility(kind, key, rec, action, user_text, req, model=""):
+    """非表示にする/表示に戻す案。"""
+    hidden = is_hidden(kind, rec)
+    if action == "hide" and hidden:
+        raise Rejected("もう非表示になっている")
+    if action == "unhide" and not hidden:
+        raise Rejected("非表示になっていない(地図に出ている)")
+    last = user_text.strip().splitlines()[-1] if user_text.strip() else ""
+    return {"kind": kind, "key": key, "id": rec.get("number") if kind == "notam" else rec.get("own_id"),
+            "action": action, "reason": last[:200], "text_hash": text_hash(kind, rec), "req": req, "model": model,
+            "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            "before": [_round_ring(r) for r in current_rings(kind, rec)] if action == "hide" else [],
+            "after": [] if action == "hide" else [_round_ring(r) for r in current_rings(kind, rec)],
+            "desc": ["地図から非表示にする(データは残す。本文が出し直されたら自動で表示に戻る)" if action == "hide" else "地図の表示に戻す"]}
+
+
 def propose(kind, key, rec, edit, user_text, req, model="", aip=None, idx=None):
     """Qwen の edit → ページに返す案(前後の図形つき)。直さないなら None。確かめに通らなければ Rejected。
     aip: aip_knowledge() の結果(地点名を座標に)。idx: 航空路の線(kind=route)を作る索引。"""
     if not edit or edit.get("action") in (None, "none"):
         return None
+    if edit.get("action") in ("hide", "unhide"):
+        return propose_visibility(kind, key, rec, edit["action"], user_text, req, model)
     names = dict((aip or {}).get("names") or {})
     shapes, what = edit_to_shapes(kind, rec, edit)
     shapes = expand_routes(shapes, idx, names)
@@ -976,12 +1006,24 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
                 raise Rejected("その警報が今のデータに無い(終わった・取り消された可能性)")
             if text_hash(kind, rec) != prop["text_hash"]:
                 raise Rejected("その警報の本文が更新された。もう一度頼んでください")
-            if (rec.get("ai") or {}).get("chat_req") == prop["req"]:
-                return "この案はもう当ててあります"
-            _rings, parts = build(kind, rec, prop["shapes"], prop["user_text"], prop.get("names"))
-            apply_to(kind, rec, parts, {"model": prop.get("model", ""), "at": now.isoformat(timespec="seconds"),
-                                        "chat_req": prop["req"], "shapes": prop["desc"],
-                                        "issues": issues_of(kind, rec, now) or ["会話で利用者が指摘"]})
+            if prop.get("action") in ("hide", "unhide"):
+                if (rec.get("hidden") or rec.get("unhidden") or {}).get("chat_req") == prop["req"]:
+                    return "この案はもう当ててあります"
+                mark = {"by": "chat", "chat_req": prop["req"], "at": now.isoformat(timespec="seconds"),
+                        "reason": prop.get("reason", ""), "text_hash": prop["text_hash"]}
+                if prop["action"] == "hide":
+                    rec["hidden"] = mark
+                    rec.pop("unhidden", None)
+                else:
+                    rec.pop("hidden", None)
+                    rec["unhidden"] = mark
+            else:
+                if (rec.get("ai") or {}).get("chat_req") == prop["req"]:
+                    return "この案はもう当ててあります"
+                _rings, parts = build(kind, rec, prop["shapes"], prop["user_text"], prop.get("names"))
+                apply_to(kind, rec, parts, {"model": prop.get("model", ""), "at": now.isoformat(timespec="seconds"),
+                                            "chat_req": prop["req"], "shapes": prop["desc"],
+                                            "issues": issues_of(kind, rec, now) or ["会話で利用者が指摘"]})
         if kind == "notam":
             import notam_commit_state as NCS
             st_text = json.dumps(state, ensure_ascii=False, sort_keys=True, indent=1, separators=(",", ": ")) + "\n"
@@ -996,14 +1038,14 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
             gj_text = json.dumps(M.build_geojson(state), ensure_ascii=False, indent=2)
         (w / (st_path + ".enc")).write_bytes(data_crypt.encrypt_bytes(st_text.encode("utf-8"), key))
         (w / (gj_path + ".enc")).write_bytes(data_crypt.encrypt_bytes(gj_text.encode("utf-8"), key))
-        verb = "追加" if adding else "直"
+        verb = "追加" if adding else {"hide": "非表示に", "unhide": "表示に戻"}.get(prop.get("action"), "直")
         if not push:
             return f"{prop['id']} を{verb}しました"
         _git(w, "add", st_path + ".enc", gj_path + ".enc")
-        _git(w, "commit", "-q", "-m", f"Chat {'add' if adding else 'fix'} {prop['id']} ({apply_req}) [skip ci]")
+        _git(w, "commit", "-q", "-m", f"Chat {'add' if adding else prop.get('action') or 'fix'} {prop['id']} ({apply_req}) [skip ci]")
         r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
         if r.returncode == 0:
-            return f"{prop['id']} を{verb}して公開しました(地図に出るまで最大10分ほど)"
+            return f"{prop['id']} を{verb}して公開しました(地図に反映されるまで最大10分ほど)"
         log(f"[apply] push に失敗、やり直し {attempt + 1}")
     raise Rejected("data ブランチへの書き込みが混み合って失敗した。もう一度押してください")
 

@@ -1666,6 +1666,16 @@ def _is_chat_added(item):
     return (item.get("manual") or {}).get("source") == "chat-en"
 
 
+def is_hidden(item):
+    """2026-12-10: 会話(chat_fix.py)で「地図から消して」と頼まれた警報。データは残し、ビューアが出さない(properties.hidden)。
+    本文が変わった(海事局が出し直した)ら、自動で表示に戻す(hidden に残した本文のハッシュと比べる)。"""
+    h = item.get("hidden") or {}
+    if not h.get("text_hash"):
+        return False
+    import hashlib
+    return hashlib.sha256(str(item.get("raw_text") or "").encode("utf-8")).hexdigest()[:16] == h["text_hash"]
+
+
 def _keep_ai_groups(item, new_groups, new_text=None):
     """2026-12-07: AI が補った区域(item["ai"]["status"] == "accepted"、msa_ai_fix.py)を残すか。
     読み取り直した new_groups にまだ形の問題(msa_check の SHAPE_ISSUE_WORDS)があるなら残す(True)。
@@ -1738,6 +1748,8 @@ def build_geojson(state):
         }
         if item.get("detail_gave_up"):
             base_props["detail_gave_up"] = True
+        if is_hidden(item):
+            base_props["hidden"] = True         # 2026-12-10: 会話で非表示にした(ビューアは出さない)
         if (item.get("ai") or {}).get("status") == "accepted":
             base_props["ai_read"] = True        # 2026-12-07: AI が補った区域(ビューアは警報名を斜体にする)
         if item.get("raw_text"):

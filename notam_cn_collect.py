@@ -877,8 +877,19 @@ def to_feature(rec, now):
             "ended_by": rec.get("ended_by"), "ended_by_type": rec.get("ended_by_type"),
             "first_seen": rec.get("first_seen"),
             "last_updated": rec.get("last_updated"),
+            **({"hidden": True} if is_hidden(rec) else {}),
         },
     }
+
+
+def is_hidden(rec):
+    """2026-12-10: 会話(qwen.html → chat_fix.py)で「地図から消して」と頼まれた NOTAM。データは残し、ビューアが出さない。
+    本文(E項)が変わった(出し直された)ら、自動で表示に戻す(hidden に残した本文のハッシュと比べる)。"""
+    h = rec.get("hidden") or {}
+    if not h.get("text_hash"):
+        return False
+    import hashlib
+    return hashlib.sha256(e_section(rec.get("icao_text"), rec.get("text")).encode("utf-8")).hexdigest()[:16] == h["text_hash"]
 
 
 def sort_key(f):
