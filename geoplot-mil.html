@@ -962,7 +962,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></svg>
       </button>
       <div class="layer-panel" id="layerPanel">
-        <!-- data-modes: その行を出すモード(NAVWAR=auto / NOTAM=notam) -->
+        <!-- data-modes: その行を出すモード(航行警報=auto / NOTAM=notam) -->
         <div class="layer-row" data-modes="auto">
           <label class="check-row"><input type="checkbox" id="layer-notamAll" data-overlay="notamAll"> NOTAM</label>
           <div class="layer-sub">
@@ -1088,7 +1088,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.7.2';
+const APP_VERSION = 'v5.7.3';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1200,7 +1200,8 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
-// v5.7.2 (2026-12-10): 先頭タブの表記を「NAVWAR」→「航行警報」(ユーザー指示。PDFのファイル名は英数字のまま NAVWAR_…)
+// v5.7.3 (2026-12-10): 航行警報のPDFのファイル名も「航行警報_N items_日付.pdf」に(主に Chrome で使うので日本語名で問題なし。ユーザー指示)
+// v5.7.2 (2026-12-10): 先頭タブの表記を「NAVWAR」→「航行警報」(ユーザー指示)
 // v5.7.1: 会話で「地図から消して」と頼んで非表示にした警報(properties.hidden、chat_fix.py)は地図・一覧・通知に出さない
 // v5.5.9: 微博の写真の保存は公開から7日まで(30日→7日)。7日より前は「写真N枚(元の投稿で見る)」も出さない
 // v5.5.8: 航行警報も AI が補った区域(properties.ai_read、msa_ai_fix.py)は警報名を斜体にする(一覧カード・ポップアップ)
@@ -3252,7 +3253,7 @@ async function generateMultiPdf(){
     doc.addImage(mapCanvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin + (cw - finalW) / 2, y, finalW, finalH);
 
     const now = new Date(), pad = n => String(n).padStart(2, '0');
-    const fname = `${mode === 'notam' ? 'NOTAM' : 'NAVWAR'}_${bodies.length}items_${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}.pdf`;   // 英数字だけ(ブラウザによって日本語のファイル名が落ちるため)
+    const fname = `${mode === 'notam' ? 'NOTAM' : '航行警報'}_${bodies.length}items_${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}.pdf`;   // v5.7.3: 航行警報は日本語名(主に Chrome で使う。ユーザー指示)
     doc.save(fname);
     logLine(`PDFを生成しました: ${fname}`, 'l-ok');
     closePdfPanel();
