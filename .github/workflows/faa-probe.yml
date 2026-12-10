@@ -1,0 +1,30 @@
+name: FAA probe
+
+# 2026-12-10 調査用: FAA NOTAM Search(notams.aim.faa.gov/notamSearch)に、1件の NOTAM を開いた状態のリンクが作れるかを調べる。
+# ページの作り(スクリプト・ルート・URL パラメータの扱い)をログに出すだけ。何もコミットしない。手動実行のみ。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe
+        run: |
+          set +e
+          B=https://notams.aim.faa.gov/notamSearch
+          mkdir -p p && cd p
+          curl -sL -A "Mozilla/5.0" "$B/" -o index.html; echo "== index $(wc -c < index.html)"; cat index.html; echo
+          curl -sIL -A "Mozilla/5.0" "$B/nsapp.html" | grep -iE "^(HTTP|location)"
+          grep -oiE '(src|href)="[^"]+"' index.html | head -60
+          curl -sL -A "Mozilla/5.0" "$B/nsapp.html" -o nsapp.html; echo "== nsapp $(wc -c < nsapp.html)"; cat nsapp.html; echo
+          grep -oiE '(src|href)="[^"]+\.(js|html)[^"]*"' nsapp.html index.html | sort -u | head -80
+          for s in $(grep -ohiE 'src="[^"]+\.js[^"]*"' nsapp.html index.html | sed 's/src="//;s/"$//' | grep -v '^http' | sort -u); do
+            u="$B/${s#/notamSearch/}"; f=$(echo "$s" | tr '/?' '__')
+            curl -sL -A "Mozilla/5.0" "$u" -o "$f"; echo "== JS $s $(wc -c < "$f")"
+            grep -oE '.{0,80}(\.when\(|\$location\.search|\$routeParams|searchType|designatorsForLocation|notamNumber|\$stateProvider|state\()[^;]{0,160}' "$f" | head -40
+          done
