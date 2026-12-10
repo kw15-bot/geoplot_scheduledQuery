@@ -121,6 +121,8 @@ def main(argv=None):
             except ValueError:
                 ans = {"reply": raw, "edit": {"action": "none"}}
             reply = str(ans.get("reply") or "")
+            if (ans.get("edit") or {}).get("action") in (None, "none") and len(json.dumps(ans.get("edit") or {})) > 40:
+                res["unused_edit"] = ans.get("edit")          # 確かめ用(暗号化した返事の中だけ)
             try:
                 prop = F.propose(kind, tkey, rec, ans.get("edit"), user_text, req_id, Path(a.model).name, aip=aip, idx=idx)
                 if prop:
