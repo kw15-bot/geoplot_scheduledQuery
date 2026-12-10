@@ -12,7 +12,8 @@ import data_crypt as D
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pages", type=int, default=6)
-    ap.add_argument("--max", type=int, default=400)
+    ap.add_argument("--max", type=int, default=200)
+    ap.add_argument("--per", type=int, default=15)
     ap.add_argument("--state", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--delay", type=float, default=1.5)
@@ -36,12 +37,22 @@ def main():
         print(f"{b['id']}: {len(items)} items, {len(en)} english")
         lists += en
     out = []
-    for it in lists[: a.max]:
+    fails = 0
+    # 局ごとに per 件まで(偏らないように)
+    picked, cnt = [], {}
+    for it in lists:
+        if cnt.get(it["bureau"], 0) < a.per:
+            picked.append(it); cnt[it["bureau"]] = cnt.get(it["bureau"], 0) + 1
+    for it in picked[: a.max]:
         try:
             html = M.fetch(s, it["url"], delay=a.delay, expect_url_contains=M._canonical_article_key(it["url"]))
             text = M.extract_article_body(html)
         except Exception as e:  # noqa: BLE001
-            print(f"detail failed {type(e).__name__}")
+            print(f"detail failed {type(e).__name__}: {str(e).split('?')[0][:120]}")
+            fails += 1
+            if fails >= 8 and not out:
+                print("detail: 8 failures in a row with nothing fetched, stopping")
+                break
             continue
         groups = M.parse_coordinate_groups(text)
         pts = sorted({(round(p["lat"], 3), round(p["lon"], 3)) for g in groups for p in g})
