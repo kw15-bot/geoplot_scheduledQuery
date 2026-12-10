@@ -297,7 +297,7 @@ def candidates(active, numbers=None, retry=False):
     now = dt.datetime.now(dt.timezone.utc)
     out = []
     for rid, rec in active.items():
-        if rec.get("type") == "C" or rec.get("classification") == "DOM":
+        if rec.get("type") == "C" or rec.get("classification") == "DOM" or C.is_hidden(rec):
             continue
         if numbers and rec.get("number") not in numbers:
             continue

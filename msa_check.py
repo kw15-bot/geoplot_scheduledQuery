@@ -144,8 +144,8 @@ def run(state, geojson, now, all_items=False):
         feats_by_url.setdefault(f["properties"].get("url"), []).append(f)
     rows = []
     for key, item in sorted(state.items()):
-        if not item.get("military") or item.get("own_id") in M.MANUALLY_EXCLUDED_OWN_IDS:
-            continue
+        if not item.get("military") or item.get("own_id") in M.MANUALLY_EXCLUDED_OWN_IDS or M.is_hidden(item):
+            continue                        # 2026-12-10: 会話で非表示にした警報も点検しない
         if item.get("cancels") and not item.get("groups"):
             continue                        # 「撤销…」だけの記事(区域を持たない)
         feats = feats_by_url.get(item.get("url")) or feats_by_url.get(key) or []

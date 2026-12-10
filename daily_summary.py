@@ -226,7 +226,21 @@ def _block(e):
     return o + [""]
 
 
-def render(sections, known, now):
+def hidden_list(notam_dir, msa_dir):
+    """2026-12-10: 会話で地図から非表示にしている警報(chat_fix.py の hide)。エラーには数えず、参考として出す。"""
+    import msa_scraper as M
+    import notam_cn_collect as C
+    out = []
+    for r in (_load(Path(notam_dir) / "state_active.json") or {}).values():
+        if r.get("type") != "C" and C.is_hidden(r):
+            out.append((r.get("number"), r["hidden"]))
+    for it in (_load(Path(msa_dir) / "state.json") or {}).values():
+        if M.is_hidden(it):
+            out.append((it.get("own_id") or it.get("title"), it["hidden"]))
+    return [f"{n}: {(h.get('at') or '')[:10]} に会話で非表示 — {h.get('reason') or '(理由の記録なし)'}" for n, h in out]
+
+
+def render(sections, known, now, hidden=None):
     day = now.astimezone(JST).strftime("%Y-%m-%d")
     errs = {k: [e for e in v if e["status"] != FIXED] for k, v in sections.items() if v is not None}
     fixed = sum(1 for v in sections.values() if v for e in v if e["status"] == FIXED)
@@ -259,13 +273,16 @@ def render(sections, known, now):
             o += _block(e)
     if known:
         o += ["## 参考: NOTAM の既知の対応外(エラーには数えない)", ""] + [f"- {k}" for k in known] + [""]
+    if hidden:
+        o += ["## 参考: 会話で地図から非表示にしているもの(点検しない。本文が出し直されたら自動で表示に戻る)", ""] \
+            + [f"- {k}" for k in hidden] + [""]
     return "\n".join(o).rstrip() + "\n"
 
 
 def build(notam_dir, msa_dir, news_dir, now):
     notam, known = notam_section(notam_dir, now)
     sections = {"NOTAM": notam, "航行警報": navwarn_section(msa_dir, now), "報道": news_section(news_dir, now)}
-    return render(sections, known, now)
+    return render(sections, known, now, hidden_list(notam_dir, msa_dir))
 
 
 def main(argv=None):

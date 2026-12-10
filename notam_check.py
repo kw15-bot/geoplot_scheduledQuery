@@ -143,6 +143,8 @@ def run(geojson):
     groups = {}
     for f in geojson.get("features", []):
         p = f["properties"]
+        if p.get("hidden"):
+            continue                        # 2026-12-10: 会話で非表示にした NOTAM は点検しない
         k = (p.get("issuer"), p.get("number"), p.get("valid_start"))
         groups.setdefault(k, (p, []))[1].append(f.get("geometry"))
     rows = []
