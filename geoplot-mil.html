@@ -1088,7 +1088,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.7.8';
+const APP_VERSION = 'v5.7.9';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1200,6 +1200,7 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
+// v5.7.9 (2026-12-10): Qwen の会話が空のときの表示を「返事は数分かかります」→「Qwen に話しかける」(ユーザー指示。qwen.html)
 // v5.7.8 (2026-12-10): Qwen のパネルを角丸・縁取りの浮いたパネルに。会話の文字は警報のカードと同じ 12px、
 //   自分の発言は淡い吹き出し・Qwen は吹き出し無し・入力欄は角丸の箱(Claude の画面に寄せた。ユーザー指示。qwen.html)
 // v5.7.7 (2026-12-10): 航行警報の「原文を開く」を noreferrer に。海事局のサイトは github.io からの参照元(Referer)付きだと

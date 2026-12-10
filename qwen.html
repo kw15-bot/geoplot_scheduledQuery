@@ -352,7 +352,7 @@ function draw(waitText){
   const html = chat.messages.map((m, i) => m.role === 'assistant'
     ? `<div class="m assistant${m.error ? ' error' : ''}"><div class="b"><div class="who">Qwen${m.took ? '・' + m.took + '秒' : ''}</div>${fmt(m.content)}${m.proposal ? propCard(m, i) : ''}</div></div>`
     : `<div class="m user"><div class="b">${fmt(m.content)}</div></div>`).join('');
-  log.innerHTML = (html || '<div class="empty">返事は数分かかります</div>')
+  log.innerHTML = (html || '<div class="empty">Qwen に話しかける</div>')
     + (chat.pending ? `<div class="wait"><span class="spin"></span><span id="waitText">${fmt(waitText || '送りました…')}</span></div>` : '');
   $('#sendBtn').disabled = !!chat.pending;
   window.scrollTo(0, document.body.scrollHeight);
