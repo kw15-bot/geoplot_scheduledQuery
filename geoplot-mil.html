@@ -75,14 +75,14 @@ body{
 .app.mode-news{display:grid;grid-template-columns:1fr;}   /* v4.1.1: 報道は地図なし・一覧を全幅に */
 .app.mode-news .map-wrap{display:none;}
 /* v5.7.0: 「Qwen との会話」のパネル。広い画面は地図の右(地図はその分だけ狭くなる)、狭い画面は下半分 */
-.qwen-panel{position:fixed;top:0;right:0;bottom:0;width:360px;z-index:3000;background:#fff;border-left:1px solid #d0d0d6;
-  box-shadow:-6px 0 18px rgba(0,0,0,.25);display:none;}
-.qwen-panel iframe{width:100%;height:100%;border:0;display:block;background:#fff;}
+.qwen-panel{position:fixed;top:8px;right:8px;bottom:8px;width:360px;z-index:3000;background:#faf9f5;border:1px solid #d0d0d6;
+  border-radius:14px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.18);display:none;}   /* v5.7.8: 角を丸く縁取り(浮いたパネル) */
+.qwen-panel iframe{width:100%;height:100%;border:0;display:block;background:#faf9f5;}
 body.qwen-open .qwen-panel{display:block;}
-@media (min-width:1101px){ body.qwen-open .app{width:calc(100vw - 360px);} }
+@media (min-width:1101px){ body.qwen-open .app{width:calc(100vw - 376px);} }
 @media (max-width:1100px){
-  .qwen-panel{top:auto;left:0;width:auto;height:55vh;border-left:0;border-top:1px solid #d0d0d6;box-shadow:0 -6px 18px rgba(0,0,0,.25);}
-  body.qwen-open .app{padding-bottom:55vh;}
+  .qwen-panel{top:auto;left:8px;right:8px;bottom:8px;width:auto;height:55vh;box-shadow:0 -6px 18px rgba(0,0,0,.22);}
+  body.qwen-open .app{padding-bottom:calc(55vh + 16px);}
 }
 @media (max-width:1100px){
   .app.mode-auto,.app.mode-manual,.app.mode-notam,.app.mode-news{grid-template-columns:1fr;}
@@ -1088,7 +1088,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.7.7';
+const APP_VERSION = 'v5.7.8';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1200,6 +1200,8 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
+// v5.7.8 (2026-12-10): Qwen のパネルを角丸・縁取りの浮いたパネルに。会話の文字は警報のカードと同じ 12px、
+//   自分の発言は淡い吹き出し・Qwen は吹き出し無し・入力欄は角丸の箱(Claude の画面に寄せた。ユーザー指示。qwen.html)
 // v5.7.7 (2026-12-10): 航行警報の「原文を開く」を noreferrer に。海事局のサイトは github.io からの参照元(Referer)付きだと
 //   「ERROR: ACCESS DENIED」を返す(ユーザーの動画で確認。アドレス欄から開き直すと読める)
 // v5.7.6 (2026-12-10): 報道のタブの「(Beta)」を外した(ユーザー指示)
