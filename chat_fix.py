@@ -1066,7 +1066,9 @@ def validity_from(text, user_text, ans, now=None):
     months = {_MON[x.upper()[:3]] for x in re.findall(r"\b(JAN|FEB|MAR|APR|MAY|JUNE?|JULY?|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*\b", src, re.I)}
     months |= {int(x) for x in re.findall(r"(\d{1,2})\s*月", src)}
     tz = (ans or {}).get("timezone")
-    off = dt.timedelta(hours=8) if tz == "BEIJING" or (tz != "UTC" and re.search(r"BEIJING|北京", src, re.I)) else dt.timedelta(0)
+    # 2026-12-10: 中国語の本文(「11月6日」の書き方)は北京時間。Qwen が UTC と答えても北京時間として扱う(粤航警811/26 で8時間ずれた)
+    zh_body = re.search(r"\d{1,2}\s*月\s*\d{1,2}\s*日", text) and not re.search(r"UTC|世界时", text, re.I)
+    off = dt.timedelta(hours=8) if zh_body or tz == "BEIJING" or (tz != "UTC" and re.search(r"BEIJING|北京", src, re.I)) else dt.timedelta(0)
     out = []
     for p in periods:
         a, b = _period_ok(p.get("start"), nums, months), _period_ok(p.get("end"), nums, months)
