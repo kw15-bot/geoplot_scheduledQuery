@@ -591,6 +591,13 @@ select{
 .app.mode-manual #rightPanel,.app.mode-notam #rightPanel,.app.mode-news #rightPanel{display:none;}
 /* 報道モード(v4.1.0)。一覧の作りは元サイトにそろえる: 中国海警局は「見出し＋日時」、軍聞社は「見出し＋要約＋【國防訊息】＋民國の日付」 */
 #newsTabs .tab-btn{font-size:11.5px;padding:7px 4px;}
+/* v5.8.6: スマホ(幅700px以下)は報道の5つのタブを全部「上に名前・下に件数」の2段にそろえる(ユーザー指示)。
+   前は名前の長さで折り返しがばらばら(國防/訊息、维权执/法、微博は1段) */
+@media (max-width:700px){
+  #newsTabs{gap:4px;}
+  #newsTabs .tab-btn{flex-direction:column;gap:1px;padding:6px 2px;font-size:11px;line-height:1.3;white-space:nowrap;min-width:0;}
+  #newsTabs .tab-btn .tab-n{margin:0;font-size:10px;}
+}
 .news-item{display:block;text-decoration:none;color:inherit;cursor:pointer;border-bottom:1px solid var(--border-bright);padding:14px 4px;}  /* v5.1.2: 区切りの線を濃く・間を広く */
 .news-more{display:inline-block;margin-top:3px;font-size:11px;color:var(--cyan);}
 .news-item:hover .news-more{text-decoration:underline;}
