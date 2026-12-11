@@ -67,6 +67,13 @@ def build_messages(req, summary=""):
 def answer(model_path, messages, threads=4, schema=None):
     from llama_cpp import Llama
     llm = Llama(model_path=str(model_path), n_ctx=16384, n_threads=threads, verbose=False, seed=-1)
+    # 2026-12-11: 読み込み結果(KV)を覚えておき、前の回と同じところまでは読み直さない(ユーザー指示「質は下げずに速く」)。
+    # 入力・モデル・設定は同じなので答えの質は変わらない。遅いのは入力を読むところ(約13トークン/秒)で、
+    # 続けての質問は前の回の入力がほぼそのまま頭に付くので、そこを飛ばせる。保存先は暗号化して Actions のキャッシュへ(qwen-chat.yml)
+    kv = os.environ.get("QWEN_KV_DIR")
+    if kv:
+        from llama_cpp import LlamaDiskCache
+        llm.set_cache(LlamaDiskCache(kv, capacity_bytes=int(os.environ.get("QWEN_KV_BYTES") or 1_200_000_000)))
     kw = {"response_format": {"type": "json_object", "schema": schema}, "temperature": 0.2} if schema else {"temperature": 0.6}
     out = llm.create_chat_completion(messages=messages, top_p=0.9, max_tokens=1800 if schema else 900, **kw)
     return out["choices"][0]["message"]["content"].strip()

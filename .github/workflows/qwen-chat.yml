@@ -62,6 +62,28 @@ jobs:
           pip install -q cryptography requests beautifulsoup4
           bash .github/scripts/ai_model.sh
 
+      # 2026-12-11: 前の回の読み込み結果(KV)。続けての質問・その日2回目以降の質問は、同じところまで読み直さない(速くなる、答えは同じ)。
+      # 会話から作られるものなので VIEWER_KEY で暗号化して置く(公開リポジトリのキャッシュでも中身は読めない)
+      - name: 前の回の読み込み結果(キャッシュ)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/kv.enc
+          key: qwen-kv-${{ github.run_id }}
+          restore-keys: qwen-kv-
+
+      - name: 前の回の読み込み結果を開く
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/kv"
+          if [ -s "$RUNNER_TEMP/kv.enc" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass env:VIEWER_KEY -in "$RUNNER_TEMP/kv.enc" | tar -x -C "$RUNNER_TEMP" \
+              || { echo "kv cache unreadable, start fresh"; rm -rf "$RUNNER_TEMP/kv"; mkdir -p "$RUNNER_TEMP/kv"; }
+            rm -f "$RUNNER_TEMP/kv.enc"
+          fi
+          echo "QWEN_KV_DIR=$RUNNER_TEMP/kv" >> "$GITHUB_ENV"
+          du -sh "$RUNNER_TEMP/kv"
+
       - name: 今日のまとめと警報のデータを用意
         env:
           VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
@@ -98,6 +120,35 @@ jobs:
 
       - name: 返事を届ける
         run: bash .github/scripts/chat_push.sh
+
+      - name: 読み込み結果をしまう
+        id: kvpack
+        if: ${{ always() }}
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+        run: |
+          if [ -d "$RUNNER_TEMP/kv" ] && [ -n "$(ls -A "$RUNNER_TEMP/kv")" ]; then
+            tar -C "$RUNNER_TEMP" -c kv | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:VIEWER_KEY -out "$RUNNER_TEMP/kv.enc"
+            rm -rf "$RUNNER_TEMP/kv"; ls -la "$RUNNER_TEMP/kv.enc"
+            echo "saved=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 読み込み結果を保存(キャッシュ)
+        if: ${{ always() && steps.kvpack.outputs.saved == '1' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/kv.enc
+          key: qwen-kv-${{ github.run_id }}
+
+      - name: 古い読み込み結果を消す(最新だけ残す)
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=qwen-kv-&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[1:][].id' | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null || true
+          done
 
   apply:
     if: ${{ inputs.mode == 'apply' }}

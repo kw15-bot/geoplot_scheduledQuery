@@ -997,6 +997,10 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
             <label><input type="checkbox" data-sub="notamAll" value="upcoming" checked> Upcoming</label>
             <label><input type="checkbox" data-sub="notamAll" value="archive"> Archive</label>
           </div>
+          <!-- v5.8.7: 台湾(台北 RCTPYNYX 発行)は NOTAM タブで普段外しているので、ここでも別のチェックにして既定は外す(ユーザー指示) -->
+          <div class="layer-sub">
+            <label><input type="checkbox" data-sub="notamAll" value="taiwan"> 台湾</label>
+          </div>
         </div>
         <div class="layer-row" data-modes="notam">
           <label class="check-row"><input type="checkbox" id="layer-msaAll" data-overlay="msaAll"> 航行警報</label>
@@ -1115,7 +1119,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.8.6';
+const APP_VERSION = 'v5.8.7';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1227,6 +1231,8 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
+// v5.8.7 (2026-12-11): 航行警報タブのレイヤー「NOTAM」に「台湾」のチェックを分けた(台北 RCTPYNYX 発行。既定オフ、ユーザー指示)。
+//   あわせて Qwen の会話は前の回の読み込み結果(KV)を暗号化して覚え、続けての質問を速くした(qwen-chat.yml、qwen_chat.py)
 // v5.8.6 (2026-12-11): スマホ(幅700px以下)の報道の5つのタブを全部「上に名前・下に件数」の2段にそろえた(ユーザー指示)
 // v5.8.5 (2026-12-11): スマホ縦向きは題名を大きく・タブを右寄せ(報道と版数の間を詰める)。スマホ横向き(高さ600px以下の横長)は
 //   縦積みにせず PC と同じ横並びにする。PC は変更なし(ユーザー指示)
@@ -2175,7 +2181,8 @@ const OVERLAYS = [
       const statusKey = f => f._notamArchive ? 'archive' : notamStatusOf(f) === 'upcoming' ? 'upcoming' : 'active';
       let feats = notamActiveFeatures.slice();
       notamArchiveFeatures.forEach(arr => { feats = feats.concat(arr); });
-      feats = feats.filter(f => notamHasRealPolygon(f) && (f.properties || {}).classification !== 'DOM' && sel.has(statusKey(f)));
+      feats = feats.filter(f => notamHasRealPolygon(f) && (f.properties || {}).classification !== 'DOM' && sel.has(statusKey(f))
+        && (sel.has('taiwan') || notamIssuerKey(f.properties || {}) !== 'RCTPYNYX'));   // v5.8.7: 台湾(台北発行)は「台湾」にチェックがあるときだけ
       return feats.length ? notamShapesLayer(feats) : L.layerGroup();
     } },
   // NOTAMモードに航行警報。エリアごとの状態(getGroupStatus: active/notice/archive、期間不明は active 扱い)で選ぶ
