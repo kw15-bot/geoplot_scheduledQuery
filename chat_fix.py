@@ -1543,7 +1543,8 @@ def apply_to_data(prop, worktree, apply_req, key=None, now=None, push=True, log=
         if not push:
             return f"{prop['id']} を{verb}しました"
         _git(w, "add", st_path + ".enc", gj_path + ".enc")
-        _git(w, "commit", "-q", "-m", f"Chat {'add' if adding else 'cancel' if prop['kind'] == 'navwarn_cancel' else prop.get('action') or 'fix'} {prop['id']} ({apply_req}) [skip ci]")
+        # 2026-12-11: コミットの説明文は公開リポジトリで誰でも読めるので、警報の番号は入れない(ユーザー指示。中身は暗号化したファイルの中だけ)
+        _git(w, "commit", "-q", "-m", f"Chat {'add' if adding else 'cancel' if prop['kind'] == 'navwarn_cancel' else prop.get('action') or 'fix'} ({apply_req}) [skip ci]")
         r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
         if r.returncode == 0:
             return f"{prop['id']} を{verb}して公開しました(地図に反映されるまで最大10分ほど)"
@@ -1609,7 +1610,7 @@ def _commit_archive(w, path, fc, rel, prop, apply_req, key, push, done_text, log
     if not push:
         return done_text
     _git(w, "add", rel + ".enc")
-    _git(w, "commit", "-q", "-m", f"Chat {prop.get('action') or 'fix'} {prop['id']} in archive ({apply_req}) [skip ci]")
+    _git(w, "commit", "-q", "-m", f"Chat {prop.get('action') or 'fix'} in archive ({apply_req}) [skip ci]")   # 番号は入れない(上と同じ)
     r = _git(w, "push", "-q", "origin", "HEAD:data", check=False)
     if r.returncode == 0:
         return done_text.replace("しました(Archive)", "して公開しました(Archive。地図に反映されるまで最大10分ほど)")
