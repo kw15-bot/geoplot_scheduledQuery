@@ -170,6 +170,11 @@ body.qwen-open .qwen-panel{display:block;}
 .notam-issuer-box .issuer-body .issuer-n{color:var(--text-faint);margin-left:4px;}
 /* Archiveタブの日付選択(v3.3.0)。色はArchiveの灰色(statusColor('archive')) */
 .notam-date-wrap{position:relative;display:inline-flex;gap:4px;}
+.notam-search{margin:0 0 8px;}
+.notam-search input{width:100%;box-sizing:border-box;background:var(--panel-alt);border:1px solid var(--border);border-radius:6px;color:var(--text);
+  font-family:var(--mono);font-size:12px;padding:6px 8px;}
+.notam-search input:focus{outline:none;border-color:var(--border-bright);}
+@media (max-width:700px){ .notam-search input{font-size:16px;} }   /* iPhone で入力時に拡大しない */
 .notam-cal{position:fixed;z-index:1200;width:280px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:12px 12px 10px;font-family:var(--mono);}
 .notam-cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
 .notam-cal-head .m{font-size:14px;font-weight:600;color:var(--text);}
@@ -875,6 +880,10 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
           <div class="notam-cal" id="notamCal" hidden></div>
         </span>
         <button class="btn small ghost btn-pdf" id="notamBtnPdfVisible" title="今の地図の範囲に表示しているNOTAMをまとめてPDFにする">表示中をPDF</button>
+      </div>
+      <!-- v5.8.8: Archive・All タブは NOTAM の番号(A0000/00)で探せる(ユーザー指示)。一部だけでも可(例 A1234、1234/26) -->
+      <div class="notam-search" id="notamSearchRow" style="display:none;">
+        <input type="search" id="notamSearch" placeholder="NOTAM の番号で検索(例 A1234/26)" autocomplete="off" spellcheck="false" inputmode="text">
       </div>
       <div class="notam-filters">
         <!-- 全タブで表示(v2.8.0〜)。 -->
@@ -5126,7 +5135,10 @@ function checkSummary(all, on){
   const off = all.filter(v => !on.includes(v));
   return off.length < on.length ? `すべて（${off.join('・')} を除く）` : on.join('・');
 }
-function notamNewTabFilter(){ return { firsOff: new Set(), issuers: new Set(NOTAM_ISSUER_DEFAULT), dates: new Set() }; }
+function notamNewTabFilter(){ return { firsOff: new Set(), issuers: new Set(NOTAM_ISSUER_DEFAULT), dates: new Set(), q: '' }; }
+// v5.8.8: 番号の検索(Archive・All)。大文字小文字・空白は無視し、番号の一部に含まれれば当たり
+function notamSearchNorm(q){ return String(q || '').toUpperCase().replace(/\s+/g, ''); }
+function notamNumberMatches(f, q){ return !q || notamSearchNorm((f.properties || {}).number).includes(q); }
 function notamFirFilterActive(){ return true; }
 // v5.5.3: FIRは「チェックを外したもの」(firsOff: Set)を持つ。空ならすべて表示。複数FIRのNOTAMは、どれか1つにチェックがあれば出す
 // 絞り込みに使うFIRコード(4文字)。見出し用の notamFirTokens は「ZBPE ZLHW」「PART 1 OF 2」のような並びを含むので、ばらして4文字のコードだけにする
@@ -5245,6 +5257,7 @@ function notamPassesFilter(f, tab, ignoreDate){
   if (notamFirFilterActive() && !notamFirMatches(f, notamFilters[tab].firsOff)) return false;
   if (!notamIssuerMatches(f, tab)) return false;
   if (!ignoreDate && notamFilters[tab].dates.size && !notamValidOnDates(f, notamFilters[tab].dates)) return false;
+  if (notamTabHasDates(tab) && !notamNumberMatches(f, notamFilters[tab].q)) return false;
   return true;
 }
 // 航行警報側のupdateBureauFilterOptions()と同じ考え方: 今スコープにある値だけを選択肢にする。
@@ -5807,6 +5820,15 @@ $('#notamIssuerNone').addEventListener('click', ()=>{
 // 開始・終了が無ければその側は無制限とみなす。
 // 操作: 日をクリックすると足す/外す。押したままなぞると、押した日からの範囲をまとめて足す(押した日が選択済みなら外す)。
 function notamTabHasDates(tab){ return tab === 'archive' || tab === 'all'; }
+let notamSearchTimer = null;
+$('#notamSearch').addEventListener('input', ()=>{
+  clearTimeout(notamSearchTimer);
+  notamSearchTimer = setTimeout(()=>{
+    if (!notamTabHasDates(notamTab)) return;
+    notamFilters[notamTab].q = notamSearchNorm($('#notamSearch').value);
+    renderNotamList();
+  }, 200);
+});
 let notamCalMonth = null;   // カレンダーに出している月 'YYYY-MM'
 let notamCalDrag = null;    // { anchor, add, base:Set, last }
 let notamCalIgnoreScrollUntil = 0;
@@ -5876,6 +5898,8 @@ function syncNotamDateUi(){
   const sel = notamFilters[notamTab].dates;
   const on = notamTabHasDates(notamTab);
   $('#notamDateWrap').style.display = on ? 'inline-flex' : 'none';
+  $('#notamSearchRow').style.display = on ? 'block' : 'none';
+  if (document.activeElement !== $('#notamSearch')) $('#notamSearch').value = notamFilters[notamTab].q || '';
   $('#notamBtnDate').textContent = notamDatesLabel(sel);
   $('#notamBtnDate').title = [...sel].sort().join(', ');
   $('#notamBtnDateClear').style.display = sel.size ? '' : 'none';
