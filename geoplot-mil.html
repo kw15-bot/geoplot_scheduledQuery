@@ -170,6 +170,16 @@ body.qwen-open .qwen-panel{display:block;}
 .notam-issuer-box .issuer-body .issuer-n{color:var(--text-faint);margin-left:4px;}
 /* Archiveタブの日付選択(v3.3.0)。色はArchiveの灰色(statusColor('archive')) */
 .notam-date-wrap{position:relative;display:inline-flex;gap:4px;}
+.notam-search{flex:1 1 0;min-width:0;width:0;box-sizing:border-box;background:var(--panel-alt);border:1px solid var(--border);border-radius:6px;color:var(--text);
+  font-family:var(--mono);font-size:12px;padding:4px 7px;}
+.notam-search:focus{outline:none;border-color:var(--border-bright);}
+/* 検索窓の ✕ は細い黒の線に(ユーザー指示。既定の青く太い ✕ をやめる) */
+.notam-search::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;width:10px;height:10px;margin-left:4px;cursor:pointer;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 1L9 9M9 1L1 9' stroke='%23111' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E") center/10px 10px no-repeat;}
+@media (max-width:700px){ .notam-search{padding:2px 6px;} }   /* 文字は PC と同じ 12px(ユーザー指示) */
+/* 検索窓があるとき(Archive・All)は、同じ列に収めるため PDF ボタンを「PDF」だけにし、ボタンの左右の余白を少し詰める(ユーザー指示: PDF は下げない) */
+#notamBulkVisRow.with-search .pdf-lbl-long{display:none;}
+#notamBulkVisRow.with-search .btn.small{padding:5px 5px;}
 .notam-cal{position:fixed;z-index:1200;width:280px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:12px 12px 10px;font-family:var(--mono);}
 .notam-cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
 .notam-cal-head .m{font-size:14px;font-weight:600;color:var(--text);}
@@ -874,6 +884,9 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
           <button class="btn small ghost" id="notamBtnDateClear" style="display:none;" title="日付の絞り込みを解除">✕</button>
           <div class="notam-cal" id="notamCal" hidden></div>
         </span>
+        <!-- v5.8.8: Archive・All タブは NOTAM の番号(A0000/00)で探せる(ユーザー指示)。日付選択と同じ列。一部だけでも可(例 A1234、1234/26) -->
+        <input type="search" class="notam-search" id="notamSearch" style="display:none;" placeholder="番号検索" title="NOTAM の番号で検索(例 A1234/26)"
+               aria-label="NOTAM の番号で検索" autocomplete="off" spellcheck="false">
         <button class="btn small ghost btn-pdf" id="notamBtnPdfVisible" title="今の地図の範囲に表示しているNOTAMをまとめてPDFにする">表示中をPDF</button>
       </div>
       <div class="notam-filters">
@@ -1119,7 +1132,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.8.7';
+const APP_VERSION = 'v5.8.8';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1231,6 +1244,8 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
+// v5.8.8 (2026-12-11): NOTAM の Archive・All に番号の検索窓(日付選択と同じ列。一部一致・大文字小文字は無視。読み込み済みの全件から探す)。
+//   同じ列に収めるため、検索窓があるときは PDF ボタンを「PDF」だけにし余白を詰める。✕ は細い黒(ユーザー指示)
 // v5.8.7 (2026-12-11): 航行警報タブのレイヤー「NOTAM」に「台湾」のチェックを分けた(台北 RCTPYNYX 発行。既定オフ、ユーザー指示)。
 //   あわせて Qwen の会話は前の回の読み込み結果(KV)を暗号化して覚え、続けての質問を速くした(qwen-chat.yml、qwen_chat.py)
 // v5.8.6 (2026-12-11): スマホ(幅700px以下)の報道の5つのタブを全部「上に名前・下に件数」の2段にそろえた(ユーザー指示)
@@ -3229,7 +3244,7 @@ function openMultiPdfPanel(mode){
 }
 $('#btnPdfVisible').addEventListener('click', ()=> openMultiPdfPanel('auto'));
 $('#notamBtnPdfVisible').addEventListener('click', ()=> openMultiPdfPanel('notam'));
-[$('#btnPdfVisible'), $('#notamBtnPdfVisible')].forEach(b => { b.innerHTML = PDF_ICON_SVG + '表示中をPDF'; });
+[$('#btnPdfVisible'), $('#notamBtnPdfVisible')].forEach(b => { b.innerHTML = PDF_ICON_SVG + '<span class="pdf-lbl-long">表示中を</span>PDF'; });
 
 function pmEl(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
@@ -5126,7 +5141,10 @@ function checkSummary(all, on){
   const off = all.filter(v => !on.includes(v));
   return off.length < on.length ? `すべて（${off.join('・')} を除く）` : on.join('・');
 }
-function notamNewTabFilter(){ return { firsOff: new Set(), issuers: new Set(NOTAM_ISSUER_DEFAULT), dates: new Set() }; }
+function notamNewTabFilter(){ return { firsOff: new Set(), issuers: new Set(NOTAM_ISSUER_DEFAULT), dates: new Set(), q: '' }; }
+// v5.8.8: 番号の検索(Archive・All)。大文字小文字・空白は無視し、番号の一部に含まれれば当たり
+function notamSearchNorm(q){ return String(q || '').toUpperCase().replace(/\s+/g, ''); }
+function notamNumberMatches(f, q){ return !q || notamSearchNorm((f.properties || {}).number).includes(q); }
 function notamFirFilterActive(){ return true; }
 // v5.5.3: FIRは「チェックを外したもの」(firsOff: Set)を持つ。空ならすべて表示。複数FIRのNOTAMは、どれか1つにチェックがあれば出す
 // 絞り込みに使うFIRコード(4文字)。見出し用の notamFirTokens は「ZBPE ZLHW」「PART 1 OF 2」のような並びを含むので、ばらして4文字のコードだけにする
@@ -5245,6 +5263,7 @@ function notamPassesFilter(f, tab, ignoreDate){
   if (notamFirFilterActive() && !notamFirMatches(f, notamFilters[tab].firsOff)) return false;
   if (!notamIssuerMatches(f, tab)) return false;
   if (!ignoreDate && notamFilters[tab].dates.size && !notamValidOnDates(f, notamFilters[tab].dates)) return false;
+  if (notamTabHasDates(tab) && !notamNumberMatches(f, notamFilters[tab].q)) return false;
   return true;
 }
 // 航行警報側のupdateBureauFilterOptions()と同じ考え方: 今スコープにある値だけを選択肢にする。
@@ -5807,6 +5826,15 @@ $('#notamIssuerNone').addEventListener('click', ()=>{
 // 開始・終了が無ければその側は無制限とみなす。
 // 操作: 日をクリックすると足す/外す。押したままなぞると、押した日からの範囲をまとめて足す(押した日が選択済みなら外す)。
 function notamTabHasDates(tab){ return tab === 'archive' || tab === 'all'; }
+let notamSearchTimer = null;
+$('#notamSearch').addEventListener('input', ()=>{
+  clearTimeout(notamSearchTimer);
+  notamSearchTimer = setTimeout(()=>{
+    if (!notamTabHasDates(notamTab)) return;
+    notamFilters[notamTab].q = notamSearchNorm($('#notamSearch').value);
+    renderNotamList();
+  }, 200);
+});
 let notamCalMonth = null;   // カレンダーに出している月 'YYYY-MM'
 let notamCalDrag = null;    // { anchor, add, base:Set, last }
 let notamCalIgnoreScrollUntil = 0;
@@ -5876,6 +5904,9 @@ function syncNotamDateUi(){
   const sel = notamFilters[notamTab].dates;
   const on = notamTabHasDates(notamTab);
   $('#notamDateWrap').style.display = on ? 'inline-flex' : 'none';
+  $('#notamSearch').style.display = on ? '' : 'none';
+  $('#notamBulkVisRow').classList.toggle('with-search', on);
+  if (document.activeElement !== $('#notamSearch')) $('#notamSearch').value = notamFilters[notamTab].q || '';
   $('#notamBtnDate').textContent = notamDatesLabel(sel);
   $('#notamBtnDate').title = [...sel].sort().join(', ');
   $('#notamBtnDateClear').style.display = sel.size ? '' : 'none';
