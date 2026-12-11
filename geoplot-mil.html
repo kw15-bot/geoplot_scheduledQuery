@@ -997,6 +997,10 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
             <label><input type="checkbox" data-sub="notamAll" value="upcoming" checked> Upcoming</label>
             <label><input type="checkbox" data-sub="notamAll" value="archive"> Archive</label>
           </div>
+          <!-- v5.8.7: 台湾(台北 RCTPYNYX 発行)は NOTAM タブで普段外しているので、ここでも別のチェックにして既定は外す(ユーザー指示) -->
+          <div class="layer-sub">
+            <label><input type="checkbox" data-sub="notamAll" value="taiwan"> 台湾</label>
+          </div>
         </div>
         <div class="layer-row" data-modes="notam">
           <label class="check-row"><input type="checkbox" id="layer-msaAll" data-overlay="msaAll"> 航行警報</label>
@@ -2175,7 +2179,8 @@ const OVERLAYS = [
       const statusKey = f => f._notamArchive ? 'archive' : notamStatusOf(f) === 'upcoming' ? 'upcoming' : 'active';
       let feats = notamActiveFeatures.slice();
       notamArchiveFeatures.forEach(arr => { feats = feats.concat(arr); });
-      feats = feats.filter(f => notamHasRealPolygon(f) && (f.properties || {}).classification !== 'DOM' && sel.has(statusKey(f)));
+      feats = feats.filter(f => notamHasRealPolygon(f) && (f.properties || {}).classification !== 'DOM' && sel.has(statusKey(f))
+        && (sel.has('taiwan') || notamIssuerKey(f.properties || {}) !== 'RCTPYNYX'));   // v5.8.7: 台湾(台北発行)は「台湾」にチェックがあるときだけ
       return feats.length ? notamShapesLayer(feats) : L.layerGroup();
     } },
   // NOTAMモードに航行警報。エリアごとの状態(getGroupStatus: active/notice/archive、期間不明は active 扱い)で選ぶ
