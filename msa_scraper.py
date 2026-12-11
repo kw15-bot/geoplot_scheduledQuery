@@ -763,7 +763,61 @@ def _mk_date_cst(y, mo, d, h, mi):
     # imported validity window by the viewer's UTC offset)
 
 
-def extract_validity_periods(text, default_year=None):
+def _shift_year(dt, n):
+    try:
+        return dt.replace(year=dt.year + n)
+    except ValueError:            # 2月29日
+        return dt + timedelta(days=365 * n)
+
+
+def ref_datetime(date_str):
+    """記事の公開日('YYYY-MM-DD…')を、年の書かれていない日付の年を決める基準にする。読めなければ None。"""
+    try:
+        return datetime.strptime(str(date_str)[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fix_years(periods, ref):
+    """2026-12-11(2027年への切り替えの点検): 年の書かれていない日付(「1月2日」)の年を直す。
+    - ref(記事の公開日、無ければ今)にいちばん近い年にする(半年より前なら翌年、半年より先なら前年。
+      12月28日に出た「1月2日」は翌年。1月2日に読み直した「12月31日」は前年。7月の警報を12月に貼っても7月のまま)。
+    - 「12月30日至1月2日」のように終わりが始まりより前になったら、終わりを翌年にする。
+    年が書いてある期間(「2027年1月4日…」)は触らない。"""
+    for p in periods:
+        if "年" in p.get("raw", ""):
+            continue
+        n = 0
+        if ref is not None:
+            if p["start"] < ref - timedelta(days=183):
+                n = 1
+            elif p["start"] > ref + timedelta(days=183):
+                n = -1
+        wins = p.get("windows")
+        if n:
+            p["start"], p["end"] = _shift_year(p["start"], n), _shift_year(p["end"], n)
+            if wins:
+                wins = [(_shift_year(a, n), _shift_year(b, n)) for a, b in wins]
+        if p["end"] < p["start"]:
+            p["end"] = _shift_year(p["end"], 1)
+        if wins:
+            fixed = []
+            for a, b in wins:
+                if a < p["start"] - timedelta(days=1):
+                    a, b = _shift_year(a, 1), _shift_year(b, 1)
+                if b < a:
+                    b = _shift_year(b, 1)
+                fixed.append((a, b))
+            p["windows"] = sorted(fixed)
+    return periods
+
+
+def extract_validity_periods(text, default_year=None, ref=None):
+    """ref: 年の書かれていない日付の年を決める基準(記事の公開日)。無ければ default_year、それも無ければ今。"""
+    if ref is None and default_year is None:
+        ref = datetime.now(timezone.utc)
+    if ref is not None and default_year is None:
+        default_year = ref.year
     periods = []
     used_spans = []
     # default_year: year assumed for dates written without one. Normally 'now', but when
@@ -899,12 +953,12 @@ def extract_validity_periods(text, default_year=None):
             continue
 
     periods.sort(key=lambda p: p["start_idx"])  # text order (matches geoplot-mil.html's extractValidityPeriods)
-    return periods
+    return _fix_years(periods, ref)
 
 
-def summarize_validity(text, default_year=None):
+def summarize_validity(text, default_year=None, ref=None):
     """Returns {start,end,periods} (start=earliest, end=latest) or None if nothing found."""
-    periods = extract_validity_periods(text, default_year)
+    periods = extract_validity_periods(text, default_year, ref)
     if not periods:
         return None
     return {
@@ -914,7 +968,7 @@ def summarize_validity(text, default_year=None):
     }
 
 
-def assign_group_validities(raw_text, groups):
+def assign_group_validities(raw_text, groups, ref=None):
     """エリア(グループ)ごとに個別の有効期間を割り当てる。戻り値は len(groups) のリストで、
     各要素は {"start","end","raw"}(ISO文字列、+期間が複数ある場合は"windows") か
     None(=個別期間なし、記事全体の期間を使う)。
@@ -947,8 +1001,8 @@ def assign_group_validities(raw_text, groups):
     # 座標グループ側のオフセットは normalize_symbols/convert_chinese_labels 後の
     # テキスト上の位置なので、期間側も同じ正規化テキストから抽出して位置を揃える。
     norm = convert_chinese_labels(normalize_symbols(raw_text))
-    periods_norm = extract_validity_periods(norm)
-    periods_orig = extract_validity_periods(raw_text)  # 表示用のraw文字列は原文のまま使う
+    periods_norm = extract_validity_periods(norm, ref=ref)
+    periods_orig = extract_validity_periods(raw_text, ref=ref)  # 表示用のraw文字列は原文のまま使う
     if not periods_norm or len(periods_orig) != len(periods_norm):
         return none
     # 検出漏れの防止: 本文中の「M月D日」表記がすべて、検出済みの期間の範囲内に収まっている
@@ -2276,7 +2330,7 @@ def run_once(args, keywords):
             if _keep_ai_groups(state[key], groups, text):
                 groups = state[key]["groups"]
             points = [p for g in groups for p in g]
-            validity = summarize_validity(text)
+            validity = summarize_validity(text, ref=ref_datetime(state[key].get("date")))
             state[key]["groups"] = groups
             state[key]["points"] = points
             # Full extracted body text, kept verbatim for the "リスト表示" mode in
@@ -2380,11 +2434,8 @@ def run_once(args, keywords):
     # never rewritten by this pass.
     for it in state.values():
         if it.get("military") and it.get("raw_text") and not it.get("validity"):
-            try:
-                pub_year = int(str(it.get("date", ""))[:4])
-            except ValueError:
-                pub_year = None
-            v = summarize_validity(it["raw_text"], pub_year)
+            # 2026-12-11: 年は公開日を基準に決める(年の変わり目の前後も正しく。_fix_years)
+            v = summarize_validity(it["raw_text"], ref=ref_datetime(it.get("date")))
             if v:
                 it["validity"] = {"start": v["start"].isoformat(), "end": v["end"].isoformat(),
                                   "period_count": len(v["periods"]),
@@ -2392,7 +2443,8 @@ def run_once(args, keywords):
 
     for it in state.values():
         if it.get("military") and it.get("raw_text") and it.get("groups"):
-            gv = assign_group_validities(it["raw_text"], it["groups"])
+            # 2026-12-11: 毎回作り直すので、基準は「今」ではなく公開日(でないと年が変わった日に去年の警報が今年の日付になる)
+            gv = assign_group_validities(it["raw_text"], it["groups"], ref=ref_datetime(it.get("date")))
             if any(gv):
                 it["group_validity"] = gv
                 continue
