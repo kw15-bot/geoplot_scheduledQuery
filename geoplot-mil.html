@@ -4561,8 +4561,9 @@ function renderWarnList(){
   base.forEach(it => counts[getValidityStatus(it)]++);
   $('#tabCountActive').textContent = counts.active + counts.unknown; // unknown-validity items surface under Active so nothing silently disappears
   $('#tabCountNotice').textContent = counts.notice;
-  $('#tabCountArchive').textContent = counts.archive;
-  $('#tabCountAll').textContent = base.length;
+  // v5.8.9: Archive・All の件数は、海事局の絞り込みと番号の検索を通ったものだけを数える(NOTAM と同じ。ユーザー指示)
+  $('#tabCountArchive').textContent = base.filter(it => getValidityStatus(it) === 'archive' && bureauShown(it, archiveBureauOff) && warnSearchMatches(it, 'archive')).length;
+  $('#tabCountAll').textContent = base.filter(it => bureauShown(it, allBureauOff) && warnSearchMatches(it, 'all')).length;
 
   // Archive/Allタブでのみ、海事局の絞り込みドロップダウンを出す。選択肢はそれぞれの
   // タブの対象範囲に実在する海事局名だけを毎回列挙し直す(件数の変化で選べる局が
