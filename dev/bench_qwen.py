@@ -31,7 +31,7 @@ def free_msgs():
 def run(model, msgs, schema, cfg):
     from llama_cpp import Llama
     from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
-    kw = dict(model_path=model, n_ctx=16384, n_threads=4, verbose=False, seed=0)
+    kw = dict(model_path=cfg.get("model") or model, n_ctx=16384, n_threads=cfg.get("threads", 4), verbose=False, seed=0)
     if cfg.get("flash"):
         kw["flash_attn"] = True
     if cfg.get("lookup"):
@@ -55,14 +55,19 @@ def run(model, msgs, schema, cfg):
             text += d
             n += 1
     t2 = time.time()
-    return {"load": round(t_load, 1), "read": round((first or t2) - t1, 1), "write": round(t2 - (first or t2), 1),
+    ntok = llm.n_tokens
+    st = {}
+    if cfg.get("state"):
+        t3 = time.time(); s_ = llm.save_state(); st = {"state_mb": round(s_.llama_state_size / 1e6), "save": round(time.time() - t3, 1)}
+    return {"ntok": ntok, **st,"load": round(t_load, 1), "read": round((first or t2) - t1, 1), "write": round(t2 - (first or t2), 1),
             "total": round(t2 - t1, 1), "chunks": n, "hash": hashlib.sha1(text.encode()).hexdigest()[:10], "text": text}
 
 
 def main():
     model = os.environ["AI_MODEL"]
     cfgs = json.loads(os.environ.get("BENCH_CFGS") or '[{"name":"base"}]')
-    for case, msgs, schema in [("target", target_msgs(), F.EDIT_SCHEMA), ("free", free_msgs(), None)]:
+    cases = os.environ.get("BENCH_CASES", "target,free").split(",")
+    for case, msgs, schema in [c for c in [("target", target_msgs(), F.EDIT_SCHEMA), ("free", free_msgs(), None)] if c[0] in cases]:
         chars = sum(len(m["content"]) for m in msgs)
         base = None
         for cfg in cfgs:
@@ -70,7 +75,7 @@ def main():
             base = base or r["hash"]
             same = "same" if r["hash"] == base else "DIFF"
             print(f"[bench] {os.environ.get('BENCH_BUILD','?')} {case} chars={chars} {cfg['name']}: load {r['load']}s read {r['read']}s "
-                  f"write {r['write']}s total {r['total']}s chunks {r['chunks']} {r['hash']} {same}", flush=True)
+                  f"write {r['write']}s total {r['total']}s chunks {r['chunks']} tokens {r['ntok']} {r.get('state_mb','')}MB/{r.get('save','')}s {r['hash']} {same}", flush=True)
             print(f"[bench-out] {cfg['name']} {case}: {r['text'][:600]!r}", flush=True)
 
 

@@ -11,13 +11,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [prebuilt, native]
+        build: [prebuilt]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       IN_MODEL: 7b
+      BENCH_CASES: target
       BENCH_BUILD: ${{ matrix.build }}
-      BENCH_CFGS: '[{"name":"base"},{"name":"flash","flash":true},{"name":"lookup10","lookup":10},{"name":"flash+lookup10","flash":true,"lookup":10}]'
+      BENCH_CFGS: '[{"name":"base","state":true},{"name":"threads2","threads":2},{"name":"ubatch1024","batch":1024},{"name":"q4_0","model":"/home/runner/work/_temp/models/q4_0.gguf"}]'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -33,6 +34,8 @@ jobs:
         run: |
           pip install -q cryptography requests beautifulsoup4
           bash .github/scripts/ai_model.sh
+      - name: Q4_0 (reference speed only)
+        run: curl -fsL -o "$RUNNER_TEMP/models/q4_0.gguf" https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_0.gguf; ls -la "$RUNNER_TEMP/models"
       - name: Native build
         if: matrix.build == 'native'
         run: |
