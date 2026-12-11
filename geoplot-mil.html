@@ -176,7 +176,7 @@ body.qwen-open .qwen-panel{display:block;}
 /* 検索窓の ✕ は細い黒の線に(ユーザー指示。既定の青く太い ✕ をやめる) */
 .notam-search::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;width:10px;height:10px;margin-left:4px;cursor:pointer;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 1L9 9M9 1L1 9' stroke='%23111' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E") center/10px 10px no-repeat;}
-@media (max-width:700px){ .notam-search{font-size:16px;padding:2px 6px;} }   /* iPhone で入力時に拡大しない */
+@media (max-width:700px){ .notam-search{padding:2px 6px;} }   /* 文字は PC と同じ 12px(ユーザー指示) */
 /* 検索窓があるとき(Archive・All)は、同じ列に収めるため PDF ボタンを「PDF」だけにし、ボタンの左右の余白を少し詰める(ユーザー指示: PDF は下げない) */
 #notamBulkVisRow.with-search .pdf-lbl-long{display:none;}
 #notamBulkVisRow.with-search .btn.small{padding:5px 5px;}
