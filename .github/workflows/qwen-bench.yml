@@ -1,0 +1,41 @@
+name: Qwen bench
+# 2026-12-11: 一時的。Qwen の会話の速さを設定ごとに比べる(dev/bench_qwen.py)。見本の文だけを使い、データ・鍵は使わない。終わったら消す。
+on:
+  push:
+    branches: [claude/repository-data-encryption-itrk6r]
+    paths: [dev/bench_qwen.py, .github/workflows/qwen-bench.yml]
+permissions:
+  contents: read
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [prebuilt, native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      IN_MODEL: 7b
+      BENCH_BUILD: ${{ matrix.build }}
+      BENCH_CFGS: '[{"name":"base"},{"name":"flash","flash":true},{"name":"lookup10","lookup":10},{"name":"flash+lookup10","flash":true,"lookup":10}]'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: CPU
+        run: lscpu | grep -E "Model name|^CPU\(s\)|Flags" | cut -c1-400; nproc
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: qwen2.5-7b-instruct-q4_k_m-v1
+      - name: Model + prebuilt wheel
+        run: |
+          pip install -q cryptography requests beautifulsoup4
+          bash .github/scripts/ai_model.sh
+      - name: Native build
+        if: matrix.build == 'native'
+        run: |
+          time CMAKE_ARGS="-DGGML_NATIVE=ON" pip install -q --force-reinstall --no-deps --no-binary llama-cpp-python "llama-cpp-python>=0.3,<0.4"
+      - name: Bench
+        run: python dev/bench_qwen.py
