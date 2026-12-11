@@ -34,11 +34,17 @@ jobs:
         run: |
           pip install -q cryptography requests beautifulsoup4
           bash .github/scripts/ai_model.sh
-      - name: Q4_0 (reference speed only)
-        run: curl -fsL -o "$RUNNER_TEMP/models/q4_0.gguf" https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_0.gguf; ls -la "$RUNNER_TEMP/models"
       - name: Native build
         if: matrix.build == 'native'
         run: |
           time CMAKE_ARGS="-DGGML_NATIVE=ON" pip install -q --force-reinstall --no-deps --no-binary llama-cpp-python "llama-cpp-python>=0.3,<0.4"
       - name: Bench
         run: python dev/bench_qwen.py
+      - name: Encrypt + tar time (kv dir)
+        env:
+          K: dummy-bench-key
+        run: |
+          du -sh "$RUNNER_TEMP/kv"
+          time (tar -C "$RUNNER_TEMP" -c kv | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:K -out "$RUNNER_TEMP/kv.enc")
+          mkdir -p "$RUNNER_TEMP/x"; time (openssl enc -d -aes-256-cbc -pbkdf2 -pass env:K -in "$RUNNER_TEMP/kv.enc" | tar -x -C "$RUNNER_TEMP/x")
+          ls -la "$RUNNER_TEMP/kv.enc"
