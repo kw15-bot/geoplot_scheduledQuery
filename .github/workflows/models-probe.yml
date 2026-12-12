@@ -1,0 +1,26 @@
+name: Models probe
+# 一時的: GitHub Models が組み込みのトークンで使えるかの確認(データは送らない)。確認後に消す
+on:
+  push:
+    branches: [claude/repository-data-encryption-itrk6r]
+    paths: [.github/workflows/models-probe.yml]
+permissions:
+  models: read
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -s https://models.github.ai/catalog/models -H "Authorization: Bearer $GH_TOKEN" | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d)); [print(m['id'], m.get('rate_limit_tier')) for m in d]" || true
+          for m in openai/gpt-4.1 openai/gpt-4o openai/gpt-5-mini openai/gpt-5 deepseek/DeepSeek-V3-0324; do
+            echo "== $m"
+            t0=$(date +%s)
+            curl -s -D h.txt -o r.json https://models.github.ai/inference/chat/completions \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" \
+              -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"こんにちは。一言で返事して\"}]}"
+            echo "took $(( $(date +%s) - t0 ))s"; grep -i "^HTTP\|ratelimit" h.txt
+            python3 -c "import json; d=json.load(open('r.json')); print(d.get('choices',[{}])[0].get('message',{}).get('content') if 'choices' in d else d)"
+          done
