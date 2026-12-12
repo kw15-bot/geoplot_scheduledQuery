@@ -2090,6 +2090,23 @@ const map = L.map('map', { zoomControl:false, worldCopyJump:false, renderer: L.c
 map.setView([30.46, 114.5], 4, { animate:false });
 let _initialViewFitted = false; // enterMode() does the real fit exactly once, after layout settles
 L.control.zoom({ position:'bottomright' }).addTo(map);
+// v5.9.3: ポップアップは地図の上のボタン列(全体表示・地図切替・座標欄・レイヤー)より下、下の座標表示より上に収める。
+// 縦に長い NOTAM のポップアップが地図の上端まで届き、右上の×がレイヤーボタンの下に隠れて押せなかった(スマホ。ユーザー指示)。
+// 地図に収まらない長さのときは、ポップアップの中をスクロールする
+function popupPadTop(){
+  const m = map.getContainer().getBoundingClientRect();
+  let bottom = 0;
+  ['#btnFitAll', '#btnLayers'].forEach(sel => { const e = document.querySelector(sel); if (e && e.offsetParent){ const r = e.getBoundingClientRect(); bottom = Math.max(bottom, r.bottom - m.top); } });
+  return Math.round(Math.max(bottom, 0) + 8);
+}
+map.on('popupopen', e => {
+  const pop = e.popup, top = popupPadTop(), bottom = 44;
+  pop.options.autoPanPaddingTopLeft = L.point(8, top);
+  pop.options.autoPanPaddingBottomRight = L.point(8, bottom);
+  const mh = Math.max(120, map.getSize().y - top - bottom - 40);   // 40: 吹き出しの先と枠
+  pop.options.maxHeight = mh;
+  pop.update();
+});
 // 「OpenStreetMap / EPSG:4326」(#scaleNote)は、右下の帰属表示(Leaflet | © OpenStreetMap…)のすぐ上に、左端を揃えて置く
 // (v3.9.2。以前は右下の角に固定で、ズームボタンと重なっていた)。帰属表示の幅はベースマップで変わるので、
 // 地図や帰属表示の大きさが変わるたびに置き直す。
@@ -4766,6 +4783,12 @@ function selectItemInPanel(it){
   card._selectTimer = setTimeout(()=> card.classList.remove('map-selected'), 1800);
 }
 
+// v5.9.3: 一覧と地図が横に並んでいるか(PC・スマホ横)。縦に並ぶ画面(スマホ縦など。一覧の下に地図がある1枚のページ)では、
+// 地図をタップしても一覧を動かさない。一覧へスクロールしたりタブを変えたりカードを足したりすると、ページごと地図が動いて
+// 指の下からずれ、ポップアップの×も押せず固まったようになっていた(ユーザー指示)。縦積みの条件は CSS(v5.8.5)と同じ
+function panelBesideMap(){
+  return !window.matchMedia('(max-width:1100px) and (orientation:portrait), (max-width:1100px) and (min-height:601px)').matches;
+}
 // v5.9.3: 地図で選んだカードへのスクロール。近ければなめらかに、遠ければすぐに移る(長い一覧をなめらかに
 // スクロールすると、その間ずっと描き直してスマホが固まっていた)
 function scrollCardIntoView(card){
@@ -4826,7 +4849,7 @@ function plotMsaItem(it){
   if (it._mapVisible === undefined) it._mapVisible = !isArchive; // Active/Notice/unknown shown by default; Archive hidden until opted in
   // Map -> left panel sync (see selectItemInPanel()). Leaflet fires this alongside the
   // popup's own click handling from bindPopup(), not instead of it, so the popup still opens as before.
-  it._shapes = msaItemShapes(it, () => selectItemInPanel(it));
+  it._shapes = msaItemShapes(it, () => { if (panelBesideMap()) selectItemInPanel(it); });
   if (it._mapVisible) it._shapes.forEach(s => s.addTo(msaLayer));
 }
 // 航行警報1件の図形(点・線・面とラベル)。自動巡回モードの地図(plotMsaItem)と、NOTAMモードの参考レイヤー
@@ -5618,7 +5641,7 @@ function notamShapesLayer(feats, { panelSync = false } = {}){
       const f = part._notamOrig || part;
       layer.bindPopup(notamPopupHtml(f));
       // 地図→左パネルの追従(航行警報側のselectItemInPanel()と同じ)。ポップアップも従来どおり開く。
-      if (panelSync) layer.on('click', ()=> selectNotamInPanel(f));
+      if (panelSync) layer.on('click', ()=> { if (panelBesideMap()) selectNotamInPanel(f); });
       // 航行警報側と同じく、図形の上にNOTAM番号(例: A3757/26)を常時表示する
       const label = labelOf.get(part); // 同じ範囲の2つ目以降の図形はundefined(ラベルを付けない)
       if (label){
