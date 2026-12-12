@@ -237,7 +237,13 @@ $('#gate').addEventListener('submit', async ev => {
   catch(e){ key = aes = null; $('#gateMsg').textContent = 'パスワードが違います'; $('#gateMsg').className = 'msg err'; }
 });
 
-function afterKey(){ show($('#cgate'), true); $('#cpw').focus(); }
+async function afterKey(){
+  // v5.9.0: ビューアの緑の点で入れたパスワードがあれば、ここで聞き直さない(読んだらすぐ消す)
+  let pw = null;
+  try { pw = sessionStorage.getItem('qwenPw'); sessionStorage.removeItem('qwenPw'); } catch(e){}
+  if (pw && await chatPwOk(pw)){ store = await makeKey(key + '\u0000qwen:' + pw); return afterChatPw(); }
+  show($('#cgate'), true); $('#cpw').focus();
+}
 const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
 async function chatPwOk(pw){
   const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);

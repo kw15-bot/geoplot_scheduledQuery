@@ -1346,7 +1346,26 @@ function setQwenPanel(open){
   document.body.classList.toggle('qwen-open', open);
   setTimeout(()=>{ try { map.invalidateSize(); } catch(e){} }, 60);
 }
-$('#brandDot').addEventListener('click', ()=> setQwenPanel(!document.body.classList.contains('qwen-open')));
+// v5.9.0: 緑の点を押したら、最初にビューアと同じ簡単なパスワード入力だけを出す(何の機能かは出さない。ユーザー指示)。
+// 合っていたときだけパネルを開き、パスワードは qwen.html に引き継ぐ(sessionStorage。qwen.html が読んだらすぐ消す)。
+// 違っていたら何も言わずに閉じる。ページに置くのは qwen.html と同じ PBKDF2 のハッシュだけ。
+const CHAT_PW_SALT = 'geoplot_scheduledQuery/qwen-chat-v1', CHAT_PW_ITER = 200000;
+const CHAT_PW_HASH = 'a44e4f5f0d46824c51ce3f0798d27bf899866839e61c1059d29895e12cf283eb';
+async function chatPwOk(pw){
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name:'PBKDF2', hash:'SHA-256', salt:enc.encode(CHAT_PW_SALT), iterations:CHAT_PW_ITER }, base, 256);
+  return Array.from(new Uint8Array(bits), x => x.toString(16).padStart(2, '0')).join('') === CHAT_PW_HASH;
+}
+$('#brandDot').addEventListener('click', async ()=>{
+  if (document.body.classList.contains('qwen-open')) return setQwenPanel(false);
+  if (!$('#qwenPanel').firstChild){            // 一度開いたら、閉じても会話はそのまま(聞くのはページを開いて最初の1回)
+    const pw = window.prompt('パスワードを入力してください', '');
+    if (!pw || !(await chatPwOk(pw))) return;
+    try { sessionStorage.setItem('qwenPw', pw); } catch(e){}
+  }
+  setQwenPanel(true);
+});
 window.addEventListener('message', ev => {
   if (ev.origin === location.origin && ev.data && ev.data.qwen === 'close') setQwenPanel(false);
 });
