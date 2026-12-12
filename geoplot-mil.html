@@ -2972,7 +2972,10 @@ $('#btnFitAll').addEventListener('click', ()=>{
 // 以前の開いたときは警報全体に合わせた 4.5 だった)
 function fitFullView(){
   map.fitBounds(FULL_VIEW_BOUNDS, { animate:false });
-  if (window.innerWidth <= 700) map.setView(map.getCenter(), map.getZoom() + 0.75, { animate:false });
+  // v5.9.2: スマホの横向き(PC と同じ横並びの画面)は縦向きと同じ縮尺 4 にする(全体に合わせると 3〜3.5 で市の名前が出ない。ユーザー指示)
+  if (window.matchMedia('(max-width:1100px) and (max-height:600px) and (orientation:landscape)').matches)
+    map.setView(map.getCenter(), Math.max(map.getZoom(), 4), { animate:false });
+  else if (window.innerWidth <= 700) map.setView(map.getCenter(), map.getZoom() + 0.75, { animate:false });
 }
 
 /* ---------------------------------------------------------------
