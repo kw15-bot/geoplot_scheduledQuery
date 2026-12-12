@@ -79,6 +79,15 @@ body{
   border-radius:14px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.18);display:none;}   /* v5.7.8: 角を丸く縁取り(浮いたパネル) */
 .qwen-panel iframe{width:100%;height:100%;border:0;display:block;background:#faf9f5;}
 body.qwen-open .qwen-panel{display:block;}
+/* v5.9.0: 緑の点で開いたパネルに、まずパスワードだけを出す(何の機能かは出さない。ユーザー指示) */
+.qwen-lock{position:relative;height:100%;overflow:auto;}
+.qwen-lock .x{position:absolute;top:8px;right:10px;border:0;background:none;font-size:20px;line-height:1;padding:2px 6px;color:#59636e;cursor:pointer;border-radius:6px;}
+.qwen-lock .x:hover{background:#cfcfd4;color:#1f2328;}
+.qwen-lock form{max-width:420px;margin:48px 14px 0;padding:22px;border:1px solid #e3e3e6;border-radius:12px;background:#fff;}
+.qwen-lock h2{font-size:16px;margin:0 0 10px;}
+.qwen-lock input{box-sizing:border-box;width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid #cfcfd4;border-radius:8px;margin-top:6px;}
+.qwen-lock button[type=submit]{width:100%;margin-top:12px;font:inherit;font-size:15px;cursor:pointer;border-radius:8px;border:1px solid #2f9e58;background:#2f9e58;color:#fff;padding:9px 14px;}
+.qwen-lock .msg{min-height:1.4em;margin-top:10px;font-size:13px;color:#c62828;}
 @media (min-width:1101px){ body.qwen-open .app{width:calc(100vw - 376px);} }
 /* v5.8.5: スマホの横向き(高さ600px以下の横長)は縦積みにせず PC と同じ横並びにする(ユーザー指示)。
    縦積みは「幅1100px以下 かつ (縦向き または 高さ601px以上)」のときだけ */
@@ -754,7 +763,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
   <div id="keyGateMsg"></div>
 </div>
 
-<div class="qwen-panel" id="qwenPanel" aria-label="Qwen との会話"></div>
+<div class="qwen-panel" id="qwenPanel"></div>
 <div class="app" id="mainApp">
   <div class="header">
     <div class="brand"><span class="dot" id="brandDot"></span><span id="brandLabel">警報現況表示</span></div>
@@ -1337,18 +1346,13 @@ $('#appVersion').textContent = APP_VERSION;
 // パネルは閉じても消さない(会話・返事待ちはそのまま)。開くたびに Qwen のパスワードを聞くのは qwen.html の側。
 function setQwenPanel(open){
   const panel = $('#qwenPanel');
-  if (open && !panel.firstChild){
-    try { if (viewerKey) sessionStorage.setItem('qwenKey', viewerKey); } catch(e){}
-    const f = document.createElement('iframe');
-    f.src = 'qwen.html?embed=1'; f.title = 'Qwen との会話';
-    panel.appendChild(f);
-  }
+  if (open && !panel.firstChild) showQwenLock(panel);
   document.body.classList.toggle('qwen-open', open);
   setTimeout(()=>{ try { map.invalidateSize(); } catch(e){} }, 60);
 }
-// v5.9.0: 緑の点を押したら、最初にビューアと同じ簡単なパスワード入力だけを出す(何の機能かは出さない。ユーザー指示)。
-// 合っていたときだけパネルを開き、パスワードは qwen.html に引き継ぐ(sessionStorage。qwen.html が読んだらすぐ消す)。
-// 違っていたら何も言わずに閉じる。ページに置くのは qwen.html と同じ PBKDF2 のハッシュだけ。
+// v5.9.0: 緑の点で開いたパネルには、まずパスワードの欄だけを出す(何の機能かは出さない。ユーザー指示)。
+// 合っていたときだけ会話のページ(qwen.html)を読み込み、パスワードを引き継ぐ(sessionStorage。qwen.html が読んだらすぐ消す)。
+// 一度開けたら、閉じても会話はそのまま(聞くのはページを開いて最初の1回)。ページに置くのは qwen.html と同じ PBKDF2 のハッシュだけ。
 const CHAT_PW_SALT = 'geoplot_scheduledQuery/qwen-chat-v1', CHAT_PW_ITER = 200000;
 const CHAT_PW_HASH = 'a44e4f5f0d46824c51ce3f0798d27bf899866839e61c1059d29895e12cf283eb';
 async function chatPwOk(pw){
@@ -1357,15 +1361,27 @@ async function chatPwOk(pw){
   const bits = await crypto.subtle.deriveBits({ name:'PBKDF2', hash:'SHA-256', salt:enc.encode(CHAT_PW_SALT), iterations:CHAT_PW_ITER }, base, 256);
   return Array.from(new Uint8Array(bits), x => x.toString(16).padStart(2, '0')).join('') === CHAT_PW_HASH;
 }
-$('#brandDot').addEventListener('click', async ()=>{
-  if (document.body.classList.contains('qwen-open')) return setQwenPanel(false);
-  if (!$('#qwenPanel').firstChild){            // 一度開いたら、閉じても会話はそのまま(聞くのはページを開いて最初の1回)
-    const pw = window.prompt('パスワードを入力してください', '');
-    if (!pw || !(await chatPwOk(pw))) return;
-    try { sessionStorage.setItem('qwenPw', pw); } catch(e){}
-  }
-  setQwenPanel(true);
-});
+function showQwenLock(panel){
+  const box = document.createElement('div');
+  box.className = 'qwen-lock';
+  box.innerHTML = '<button type="button" class="x" aria-label="閉じる" title="閉じる">×</button>'
+    + '<form autocomplete="off"><h2>パスワード</h2><input type="password" autocomplete="off" required>'
+    + '<button type="submit">開く</button><div class="msg"></div></form>';
+  panel.appendChild(box);
+  const input = box.querySelector('input'), msg = box.querySelector('.msg');
+  box.querySelector('.x').addEventListener('click', () => setQwenPanel(false));
+  box.querySelector('form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const pw = input.value;
+    if (!(await chatPwOk(pw))){ msg.textContent = 'パスワードが違います'; input.select(); return; }
+    try { sessionStorage.setItem('qwenPw', pw); if (viewerKey) sessionStorage.setItem('qwenKey', viewerKey); } catch(e){}
+    const f = document.createElement('iframe');
+    f.src = 'qwen.html?embed=1'; f.title = '会話';
+    box.replaceWith(f);
+  });
+  setTimeout(() => input.focus(), 50);
+}
+$('#brandDot').addEventListener('click', ()=> setQwenPanel(!document.body.classList.contains('qwen-open')));
 window.addEventListener('message', ev => {
   if (ev.origin === location.origin && ev.data && ev.data.qwen === 'close') setQwenPanel(false);
 });
