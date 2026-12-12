@@ -2080,7 +2080,9 @@ const map = L.map('map', { zoomControl:false, worldCopyJump:false, renderer: L.c
 // display:none until enterMode() runs below), so this fitBounds call can't compute a
 // correct zoom yet. It just keeps the map in a valid state (some view is required before
 // tiles/layers can be added) until enterMode() corrects it once real layout exists.
-map.fitBounds(FULL_VIEW_BOUNDS);
+// v5.9.1: 大きさ0の地図に fitBounds すると縮尺0になり、表示範囲の制限(maxBounds)に押し戻す小さな移動が終わらず続く
+// (後の fitFullView を途中で古い位置に戻していた)。中心と縮尺を直接置いておく(本当の範囲合わせは enterMode の fitFullView)
+map.setView([30.46, 114.5], 4, { animate:false });
 let _initialViewFitted = false; // enterMode() does the real fit exactly once, after layout settles
 L.control.zoom({ position:'bottomright' }).addTo(map);
 // 「OpenStreetMap / EPSG:4326」(#scaleNote)は、右下の帰属表示(Leaflet | © OpenStreetMap…)のすぐ上に、左端を揃えて置く
@@ -2962,8 +2964,15 @@ $('#btnFitAll').addEventListener('click', ()=>{
   // currently plotted -- previously this fit tightly to only the plotted points/shapes,
   // so the zoom/framing shifted depending on how many warnings happened to be on the
   // map, which made "全体表示" unpredictable from one click to the next.
-  map.fitBounds(FULL_VIEW_BOUNDS);
+  fitFullView();
 });
+// v5.9.1: 開いたときと「全体表示」を同じ縮尺にする(ユーザー指示)。FULL_VIEW_BOUNDS に合わせ、スマホ縦はさらに
+// OSM の市の名前が出るくらいまで寄せる(+0.75。390px 幅で 3.25 → 4)。PC はそのまま(1440×900 で 4.75。
+// 以前の開いたときは警報全体に合わせた 4.5 だった)
+function fitFullView(){
+  map.fitBounds(FULL_VIEW_BOUNDS, { animate:false });
+  if (window.innerWidth <= 700) map.setView(map.getCenter(), map.getZoom() + 0.75, { animate:false });
+}
 
 /* ---------------------------------------------------------------
    4b. PDF export — combines a warning's title + body text (as a rasterized image,
@@ -5041,7 +5050,9 @@ function importGeoJSON(text, sourceLabel='インポート'){
   refreshDynamicOverlay('msaAll');
   logLine(`インポート完了: ${n}件の警告・${totalPts}点をプロットしました（${sourceLabel}）`, 'l-ok');
   renderWarnList();
-  if (allLatLngs.length) map.fitBounds(L.latLngBounds(allLatLngs).pad(0.3));
+  // v5.9.1: 自動で読み込む航行警報(URL 接続。開いたときと定期の再読込)では地図を動かさない。開いたときの範囲は
+  // fitFullView()(「全体表示」と同じ)。以前は読み込むたびに警報全体に合わせ直していた。手でファイルを読み込んだときは今まで通り合わせる
+  if (allLatLngs.length && sourceLabel !== connectedUrl) map.fitBounds(L.latLngBounds(allLatLngs).pad(0.3));
 }
 
 function handleImportFile(file){
@@ -6087,7 +6098,7 @@ function enterMode(mode){
     // doesn't reset whatever the user has panned/zoomed to.
     if (!_initialViewFitted){
       _initialViewFitted = true;
-      map.fitBounds(FULL_VIEW_BOUNDS);
+      fitFullView();
     }
   }, 50);
   logLine(mode === 'manual'
