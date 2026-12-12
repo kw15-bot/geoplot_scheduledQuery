@@ -450,6 +450,9 @@ body.measuring .leaflet-marker-icon, body.measuring .leaflet-marker-pane *, body
 .warn-item{
   border:1px solid var(--border);border-radius:8px;padding:9px 10px;margin-bottom:8px;background:var(--panel-alt);
 }
+/* v5.9.3: 一覧の画面外のカードは描かない(見た目は同じ)。All など数百〜数千枚の一覧で、地図をタップしてカードへ
+   スクロールするときにスマホが固まっていた(ユーザー指示)。160px は描く前の仮の高さ */
+#warnList .warn-item, #notamList .warn-item{content-visibility:auto;contain-intrinsic-size:auto 160px;}
 .tab-row{display:flex;gap:6px;margin-bottom:10px;}
 .tab-btn{
   flex:1;font-family:var(--sans);font-size:12px;font-weight:600;padding:7px 8px;border-radius:6px;
@@ -4757,10 +4760,18 @@ function selectItemInPanel(it){
   const key = canonicalKey(it.url);
   const card = document.querySelector(`.warn-item[data-item-key="${CSS.escape(key)}"]`);
   if (!card) return; // shouldn't happen given the check above, but don't blow up if it does
-  card.scrollIntoView({ behavior:'smooth', block:'center' });
+  scrollCardIntoView(card);
   card.classList.add('map-selected');
   clearTimeout(card._selectTimer);
   card._selectTimer = setTimeout(()=> card.classList.remove('map-selected'), 1800);
+}
+
+// v5.9.3: 地図で選んだカードへのスクロール。近ければなめらかに、遠ければすぐに移る(長い一覧をなめらかに
+// スクロールすると、その間ずっと描き直してスマホが固まっていた)
+function scrollCardIntoView(card){
+  const r = card.getBoundingClientRect();
+  const far = r.bottom < -window.innerHeight || r.top > window.innerHeight * 2;
+  card.scrollIntoView({ behavior: far ? 'auto' : 'smooth', block:'center' });
 }
 
 function popupHtml(it, extra=''){
@@ -5730,11 +5741,21 @@ function renderMoreNotamCards(n){
   if (st.shown >= st.items.length && notamListObserver){ notamListObserver.disconnect(); notamListObserver = null; }
 }
 // 地図で選んだNOTAMのカードがまだ作られていなければ、そこまで作る
-function ensureNotamCardRendered(key){
+// v5.9.3: 遠いカード(All の後ろの方など)は、一度に何千枚も作るとスマホが数秒固まるので、少しずつ(1回 40 枚、
+// 描画の合間に)作ってから done を呼ぶ。途中で一覧が作り直されたり、別の NOTAM が選ばれたりしたらやめる
+let notamEnsureToken = 0;
+function ensureNotamCardRendered(key, done){
   const st = notamListState;
+  const my = ++notamEnsureToken;
   if (!st) return;
   const idx = st.items.findIndex(g => notamFeatureKey(g) === key);
-  if (idx >= st.shown) renderMoreNotamCards(idx - st.shown + 1);
+  const step = () => {
+    if (my !== notamEnsureToken || notamListState !== st) return;
+    if (idx >= st.shown) renderMoreNotamCards(Math.min(40, idx - st.shown + 1));
+    if (idx >= st.shown) requestAnimationFrame(step);
+    else if (done) done();
+  };
+  step();
 }
 
 // 「このタブを全て表示/非表示」: 現在のタブに表示されている(絞り込みを通過した)NOTAMだけを
@@ -5850,13 +5871,14 @@ function selectNotamInPanel(f){
     if (!notamIssuerMatches(f, targetTab)) tf.issuers.add(notamIssuerKey(f.properties || {}));
     renderNotamList();
   }
-  ensureNotamCardRendered(key);
-  const card = document.querySelector(`#notamList .warn-item[data-notam-key="${CSS.escape(key)}"]`);
-  if (!card) return;
-  card.scrollIntoView({ behavior:'smooth', block:'center' });
-  card.classList.add('map-selected');
-  clearTimeout(card._selectTimer);
-  card._selectTimer = setTimeout(()=> card.classList.remove('map-selected'), 1800);
+  ensureNotamCardRendered(key, () => {
+    const card = document.querySelector(`#notamList .warn-item[data-notam-key="${CSS.escape(key)}"]`);
+    if (!card) return;
+    scrollCardIntoView(card);
+    card.classList.add('map-selected');
+    clearTimeout(card._selectTimer);
+    card._selectTimer = setTimeout(()=> card.classList.remove('map-selected'), 1800);
+  });
 }
 
 $$('#notamValidityTabs .tab-btn').forEach(btn=>{
