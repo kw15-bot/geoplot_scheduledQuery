@@ -23,7 +23,7 @@ jobs:
               t0 = time.time()
               try:
                   with urllib.request.urlopen(req, timeout=120) as r:
-                      return r.status, {k: v for k, v in r.headers.items() if "ratelimit" in k.lower()}, r.read().decode(), round(time.time() - t0, 1)
+                      return r.status, dict(r.headers.items()), r.read().decode(), round(time.time() - t0, 1)
               except urllib.error.HTTPError as e:
                   return e.code, {k: v for k, v in e.headers.items() if "ratelimit" in k.lower()}, e.read().decode()[:400], round(time.time() - t0, 1)
           st, h, b, t = call("https://models.github.ai/catalog/models")
@@ -33,11 +33,14 @@ jobs:
                   print(" ", m.get("id"), m.get("rate_limit_tier"))
           except Exception as ex:
               print(b[:300])
-          for m in ["openai/gpt-4.1", "openai/gpt-4o", "openai/gpt-5-mini", "openai/gpt-5", "deepseek/DeepSeek-V3-0324"]:
+          print("catalog headers", h, repr(b))
+          for u in ["https://models.inference.ai.azure.com/models", "https://api.github.com/meta"]:
+              st, h, b, t = call(u); print("GET", u, st, t, len(b), repr(b[:120]), h.get("Server"), h.get("Content-Type"))
+          for m in ["openai/gpt-4.1"]:
               st, h, b, t = call("https://models.github.ai/inference/chat/completions",
                                  {"model": m, "messages": [{"role": "user", "content": "こんにちは。一言で返事して"}]})
               try:
                   c = json.loads(b)["choices"][0]["message"]["content"]
               except Exception:
                   c = b[:300]
-              print("==", m, st, t, "s", h, "|", c)
+              print("==", m, st, t, "s", h, "|", repr(c))
