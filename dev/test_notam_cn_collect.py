@@ -773,6 +773,7 @@ class NamedVertexAreas20261206(unittest.TestCase):
         R = C.notam_route_segments
         pts = {"ZUH": (22.0, 113.4, "VOR"), "GURIN": (21.75, 113.25, "WPT"), "SIERA": (21.6, 113.45, "WPT"),
                "SADAN": (38.0, 86.0, "WPT"), "DJQ": (37.0, 83.0, "VOR"), "JSG": (39.85, 98.34, "VOR"),
+               "SUNPU": (38.798667, 90.342, "WPT"), "ADMUX": (38.875833, 90.950333, "WPT"),
                "DUMIN": (38.5, 100.5, "WPT"), "MAGOD": (39.0, 99.5, "WPT"), "NUKTI": (39.5, 98.8, "WPT"), "ALGOT": (38.3, 99.9, "WPT")}
         cls.idx = R.RouteIndex({"points": {k: [k, v[0], v[1], v[2]] for k, v in pts.items()}})
 
@@ -785,7 +786,21 @@ class NamedVertexAreas20261206(unittest.TestCase):
         self.assertEqual(r[0][0], [113.4, 22.0])
         self.assertEqual(len(r[0]), 7)
 
-    def test_each_side_band(self):
+    def test_name_split_by_line_break(self):
+        # 2026-12-17 A6564/26: 地点名 SUNPU が本文の改行で「SUN⏎PU」に分かれていた。つないで読む
+        e = (" ALL ACFT ARE FORBIDDEN TO FLY INTO THE AREA,BOUNDED BY: \r\n"
+             "N401736E0920524-N401526E0905608-N393500E0880500-N382500E0883000-SUN\r\n"
+             "PU-ADMUX-N402000E0925900  BACK TO START.\r\n")
+        r = self.rings(e)
+        self.assertEqual(len(r), 1)
+        self.assertEqual(len(r[0]), 8)
+        self.assertIn([90.342, 38.798667], r[0])
+        # つないでも索引に無い名前はつながない(区域は作らない)・普通の単語の改行もそのまま
+        self.assertEqual(self.rings(e.replace("SUN\r\nPU", "SUN\r\nPX")), [])
+        R = C.notam_route_segments
+        self.assertEqual(R.join_split_names("ALL\r\nACFT SUN\nPU", self.idx), "ALL\r\nACFT SUNPU")
+
+
         r = self.rings("THE AREA WITHIN SADAN-N384115E0853942-YUDU VOR'DJQ'- N364821E0814512 WITH EACH SIDE OF 30KM CLSD")
         self.assertEqual(len(r), 1)
         self.assertEqual(len(r[0]), 9)              # 4点の線の両側の帯

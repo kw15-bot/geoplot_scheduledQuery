@@ -570,7 +570,8 @@ def named_vertex_rings(e_text, index=None):
     idx = index or notam_route_segments.load_index()
     if not idx:
         return []
-    t = re.sub(r"\s+", " ", clean_e_text(e_text).upper())
+    t = notam_route_segments.join_split_names(clean_e_text(e_text).upper(), idx)     # SUN⏎PU → SUNPU(A6564/26)
+    t = re.sub(r"\s+", " ", t)
     t = notam_route_segments._NAVAID.sub(r"\1 ", t)
     t = _NAVAID_QUOTED_FIRST.sub(r"\1 ", t)
     t = _NAVAID_NO_QUOTE.sub(r"\1 ", t)
