@@ -584,11 +584,6 @@ select{
 .app.mode-notam .panel[data-mode-section="notam"]{display:flex;}
 .app.mode-news .panel[data-mode-section="news"]{display:flex;}
 .app.mode-unified .panel[data-mode-section="unified"]{display:flex;}
-/* 統合の一覧で、カードの種類(航行警報・NOTAM)を見出しの前に小さく出す */
-.src-tag{display:inline-block;font-size:10px;line-height:1.5;padding:0 6px;margin-right:6px;border-radius:9px;vertical-align:1px;font-weight:600;border:1px solid;}
-.src-tag.warn{color:#1d5fa8;border-color:#9fbbe0;background:#eef4fb;}
-.src-tag.notam{color:#8a4b0f;border-color:#e0bf98;background:#fbf3ea;}
-#unifiedSrcRow .check-row{margin:0 12px 0 0;}
 #unifiedList .warn-item{content-visibility:auto;contain-intrinsic-size:auto 160px;}
 .app.mode-news .panel[data-mode-section="news"]{min-width:0;border-right:none;}
 #newsModePanel > .section{width:100%;max-width:960px;margin:0 auto;}
@@ -779,8 +774,8 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
   <div class="header">
     <div class="brand"><span class="dot" id="brandDot"></span><span id="brandLabel">警報現況表示</span></div>
     <div class="mode-tabs" id="modeTabs">
-      <button class="mode-tab" data-mode="unified">統合</button>
-      <button class="mode-tab active" data-mode="auto">航行警報</button>
+      <button class="mode-tab active" data-mode="unified">統合</button>
+      <button class="mode-tab" data-mode="auto">航行警報</button>
       <button class="mode-tab" data-mode="notam">NOTAM</button>
       <button class="mode-tab" data-mode="manual">手動</button>
     </div>
@@ -970,12 +965,46 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
       <div class="btn-row" id="unifiedBulkRow" style="margin-top:0;margin-bottom:8px;">
         <button class="btn small ghost" id="unifiedBtnBulkShow" title="このタブのものを全て地図に表示">全て表示</button>
         <button class="btn small ghost" id="unifiedBtnBulkHide" title="このタブのものを全て地図から外す">全て非表示</button>
+        <!-- Archive・All: 選んだ日(UTC)に有効だったものだけ(NOTAM と同じカレンダー) -->
+        <span class="notam-date-wrap" id="unifiedDateWrap" style="display:none;">
+          <button class="btn small ghost" id="unifiedBtnDate">日付選択</button>
+          <button class="btn small ghost" id="unifiedBtnDateClear" style="display:none;" title="日付の絞り込みを解除">✕</button>
+        </span>
         <input type="search" class="notam-search" id="unifiedSearch" style="display:none;" placeholder="番号検索" title="航行警報・NOTAM の番号で検索(例 琼航警270/26、A1234/26)"
                aria-label="番号で検索" autocomplete="off" spellcheck="false">
       </div>
-      <div class="btn-row" id="unifiedSrcRow" style="margin-top:0;margin-bottom:10px;">
-        <label class="check-row"><input type="checkbox" id="unifiedSrcWarn" checked> 航行警報<span class="issuer-n" id="unifiedNWarn">0</span></label>
-        <label class="check-row"><input type="checkbox" id="unifiedSrcNotam" checked> NOTAM<span class="issuer-n" id="unifiedNNotam">0</span></label>
+      <!-- Archive・All の絞り込み(統合タブだけの設定。航行警報・NOTAM タブの絞り込みとは別)。海事局は航行警報、FIR・発行元は NOTAM に効く -->
+      <div class="notam-filters" id="unifiedFilterRow" style="display:none;margin-bottom:6px;">
+        <details class="notam-issuer-box" data-uf-box="bureau">
+          <summary id="ufSummary-bureau">海事局: すべて</summary>
+          <div class="issuer-body">
+            <div class="btn-row" style="margin-top:6px;">
+              <button class="btn small ghost" data-uf-all="bureau">すべて</button>
+              <button class="btn small ghost" data-uf-none="bureau">すべて外す</button>
+            </div>
+            <div id="ufList-bureau"></div>
+          </div>
+        </details>
+        <details class="notam-issuer-box" data-uf-box="fir">
+          <summary id="ufSummary-fir">FIR: すべて</summary>
+          <div class="issuer-body">
+            <div class="btn-row" style="margin-top:6px;">
+              <button class="btn small ghost" data-uf-all="fir">すべて</button>
+              <button class="btn small ghost" data-uf-none="fir">すべて外す</button>
+            </div>
+            <div id="ufList-fir"></div>
+          </div>
+        </details>
+        <details class="notam-issuer-box" data-uf-box="issuer">
+          <summary id="ufSummary-issuer">発行元: 北京(ZBBBYNYX)・中国(BY CHINA)</summary>
+          <div class="issuer-body">
+            <div class="btn-row" style="margin-top:6px;">
+              <button class="btn small ghost" data-uf-all="issuer">すべて</button>
+              <button class="btn small ghost" data-uf-none="issuer">すべて外す</button>
+            </div>
+            <div id="ufList-issuer"></div>
+          </div>
+        </details>
       </div>
       <div id="unifiedList"></div>
       <div class="empty-hint" id="unifiedEmptyHint" style="display:none;">この条件に一致するものはありません</div>
@@ -6022,7 +6051,7 @@ function renderNotamCalendar(){
   const first = Date.UTC(y, m - 1, 1), days = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const lead = (new Date(first).getUTCDay() + 6) % 7;      // 月曜始まり
   // その日に有効だったNOTAM(今のタブ、今の FIR・発行元の絞り込み)が1件も無い日は薄く出す
-  const items = notamFeaturesForTab(notamTab).filter(f => notamPassesFilter(f, notamTab, true));
+  const items = calCtx.items();
   const monthName = new Date(first).toLocaleString('en-US', { month:'long', timeZone:'UTC' });
   let html = `<div class="notam-cal-head"><button type="button" data-cal-nav="-1" aria-label="前の月">‹</button>`
     + `<span class="m">${monthName} ${y}</span><button type="button" data-cal-nav="1" aria-label="次の月">›</button></div>`
@@ -6032,7 +6061,7 @@ function renderNotamCalendar(){
   for (let d = 1; d <= days; d++){
     const day = `${notamCalMonth}-${String(d).padStart(2, '0')}`;
     const dow = (lead + d - 1) % 7;
-    const n = items.filter(f => notamValidOnDate(f, day)).length;
+    const n = items.filter(x => calCtx.validOn(x, day)).length;
     const cls = ['d', dow === 5 ? 'sat' : dow === 6 ? 'sun' : '', day === today ? 'today' : '', n ? '' : 'none'].filter(Boolean).join(' ');
     html += `<div class="c" data-dow="${dow}"><div class="${cls}" data-cal-day="${day}" title="${day}（${n}件）">${d}</div></div>`;
   }
@@ -6043,7 +6072,7 @@ function renderNotamCalendar(){
 }
 // 選択の見た目だけを塗り直す(ドラッグ中は要素を作り直さない。作り直すとポインタの追跡が切れるため)
 function paintNotamCalendar(){
-  const sel = notamFilters[notamTab].dates;
+  const sel = calCtx.get();
   $$('#notamCal [data-cal-day]').forEach(el => {
     const day = el.dataset.calDay, on = sel.has(day), dow = Number(el.parentNode.dataset.dow);
     el.classList.toggle('sel', on);
@@ -6079,23 +6108,32 @@ function syncNotamDateUi(){
 // 選択が変わったら一覧・地図を作り直す(カレンダーは開いたまま。一覧が短くなってパネルがスクロールしても閉じない)
 function applyNotamArchiveDates(){
   notamCalIgnoreScrollUntil = Date.now() + 600;
-  renderNotamList();
+  calCtx.apply();
   paintNotamCalendar();
 }
-$('#notamBtnDate').addEventListener('click', (e)=>{
+// カレンダーは NOTAM タブと統合タブで共用する。開いたボタンの側の「日付の読み書き・件数・作り直し」を calCtx に入れる
+const NOTAM_CAL_CTX = {
+  get: () => notamFilters[notamTab].dates, set: v => { notamFilters[notamTab].dates = v; },
+  items: () => notamFeaturesForTab(notamTab).filter(f => notamPassesFilter(f, notamTab, true)),
+  validOn: (f, day) => notamValidOnDate(f, day), apply: () => renderNotamList(),
+};
+let calCtx = NOTAM_CAL_CTX;
+function openCalendar(e, ctx, wrap){
   e.stopPropagation();
   const cal = $('#notamCal');
-  if (!cal.hidden){ cal.hidden = true; return; }
-  const sel = [...notamFilters[notamTab].dates].sort();
+  if (!cal.hidden && calCtx === ctx){ cal.hidden = true; return; }
+  calCtx = ctx;
+  if (cal.parentNode !== wrap) wrap.appendChild(cal);
+  const sel = [...ctx.get()].sort();
   notamCalMonth = (sel.length ? sel[sel.length - 1] : notamUtcDay(Date.now())).slice(0, 7);
   renderNotamCalendar();
-  // パネルはスクロール領域で、はみ出すと切れるので、ボタンの下に画面基準(fixed)で出す
   const r = e.currentTarget.getBoundingClientRect();
   cal.style.top = `${r.bottom + 6}px`;
   cal.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 288))}px`;
   cal.hidden = false;
-});
-$('#notamBtnDateClear').addEventListener('click', ()=>{ notamFilters[notamTab].dates = new Set(); applyNotamArchiveDates(); });
+}
+$('#notamBtnDate').addEventListener('click', (e)=> openCalendar(e, NOTAM_CAL_CTX, $('#notamDateWrap')));
+$('#notamBtnDateClear').addEventListener('click', ()=>{ calCtx = NOTAM_CAL_CTX; notamFilters[notamTab].dates = new Set(); applyNotamArchiveDates(); });
 $('#notamCal').addEventListener('click', (e)=>{
   e.stopPropagation();
   const t = e.target.closest('[data-cal-nav],[data-cal-clear]');
@@ -6105,7 +6143,7 @@ $('#notamCal').addEventListener('click', (e)=>{
     notamCalMonth = new Date(Date.UTC(y, m - 1 + Number(t.dataset.calNav), 1)).toISOString().slice(0, 7);
     renderNotamCalendar();
   } else {
-    notamFilters[notamTab].dates = new Set();
+    calCtx.set(new Set());
     applyNotamArchiveDates();
   }
 });
@@ -6121,14 +6159,14 @@ function notamCalDragTo(day){
   g.last = day;
   const next = new Set(g.base);
   notamDayRange(g.anchor, day).forEach(d => g.add ? next.add(d) : next.delete(d));
-  notamFilters[notamTab].dates = next;
+  calCtx.set(next);
   paintNotamCalendar();
 }
 $('#notamCal').addEventListener('pointerdown', (e)=>{
   const t = e.target.closest('[data-cal-day]');
   if (!t || e.button > 0) return;
   e.preventDefault();
-  const day = t.dataset.calDay, base = new Set(notamFilters[notamTab].dates);
+  const day = t.dataset.calDay, base = new Set(calCtx.get());
   notamCalDrag = { anchor: day, add: !base.has(day), base, last: null };
   notamCalDragTo(day);
   try { $('#notamCal').setPointerCapture(e.pointerId); } catch (_) {}
@@ -6143,7 +6181,7 @@ function endNotamCalDrag(){
 }
 $('#notamCal').addEventListener('pointerup', endNotamCalDrag);
 $('#notamCal').addEventListener('pointercancel', endNotamCalDrag);
-document.addEventListener('click', (e)=>{ if (!e.target.closest('#notamDateWrap')) $('#notamCal').hidden = true; });
+document.addEventListener('click', (e)=>{ if (!e.target.closest('#notamDateWrap, #unifiedDateWrap')) $('#notamCal').hidden = true; });
 document.addEventListener('keydown', (e)=>{ if (e.key === 'Escape') $('#notamCal').hidden = true; });
 // 画面基準で出しているので、パネルのスクロールや画面サイズの変更で位置がずれたら閉じる
 document.addEventListener('scroll', ()=>{ if (Date.now() > notamCalIgnoreScrollUntil) $('#notamCal').hidden = true; }, true);
@@ -6169,28 +6207,42 @@ renderWarnList();
 // 絞り込み(海事局・FIR・発行元・日付)は、それぞれのタブの同じ状態(Active/Upcoming/Archive/All)の設定に従う
 // ---------------------------------------------------------------
 let unifiedTab = 'active';
-const unifiedSearch = { archive: '', all: '' };
 let unifiedItems = [];                    // 今のタブの一覧 [{kind:'warn'|'notam', it|f, t}]
 let unifiedListState = null, unifiedListObserver = null;
 const UNIFIED_WARN_TAB = { active: 'active', upcoming: 'notice', archive: 'archive', all: 'all' };
-function unifiedWarnMatches(it, tab){
-  const wt = UNIFIED_WARN_TAB[tab], status = getValidityStatus(it);
-  if (wt === 'all') return bureauShown(it, allBureauOff);
-  if (wt === 'active') return status === 'active' || status === 'unknown';
-  if (wt === 'archive') return status === 'archive' && bureauShown(it, archiveBureauOff);
-  return status === wt;
+// Archive・All の絞り込み(統合タブだけの設定)。海事局・FIR は外したものを覚える(最初は全部)。発行元は入れたものを覚える
+// (最初は NOTAM タブと同じ 北京・中国)。日付は選んだ日(UTC)。q は番号検索
+function unifiedNewFilter(){ return { bureausOff: new Set(), firsOff: new Set(), issuers: new Set(NOTAM_ISSUER_DEFAULT), dates: new Set(), q: '' }; }
+const unifiedFilters = { archive: unifiedNewFilter(), all: unifiedNewFilter() };
+const unifiedHasFilters = tab => tab === 'archive' || tab === 'all';
+function unifiedValidOnDate(x, day){
+  if (x.kind === 'notam') return notamValidOnDate(x.f, day);
+  const v = x.it.validity, d0 = Date.parse(day + 'T00:00:00Z'), d1 = d0 + 86400000;
+  const s = v && v.start ? v.start.getTime() : NaN, e = v && v.end ? v.end.getTime() : NaN;
+  return (isNaN(s) || s < d1) && (isNaN(e) || e > d0);
 }
-function unifiedSearchMatches(text, tab){
-  const q = unifiedSearch[tab];
-  return !q || !(tab === 'archive' || tab === 'all') || notamSearchNorm(text || '').includes(q);
+function unifiedWarnScope(tab){       // 状態だけで選んだ航行警報(絞り込みの前)
+  const wt = UNIFIED_WARN_TAB[tab];
+  return [...warningsByUrl.values()].filter(it => {
+    if (!it.military) return false;
+    const st = getValidityStatus(it);
+    return wt === 'all' || (wt === 'active' ? (st === 'active' || st === 'unknown') : st === wt);
+  });
 }
-function unifiedWarnItems(tab){
-  return [...warningsByUrl.values()].filter(it => it.military && unifiedWarnMatches(it, tab)
-    && unifiedSearchMatches(it.own_id || it.title, tab));
+function unifiedNotamScope(tab){      // 状態と図形の有無だけで選んだ NOTAM(絞り込みの前)
+  return notamFeaturesForTab(tab).filter(f => (f.properties || {}).classification !== 'DOM' && notamHasRealPolygon(f));
 }
-function unifiedNotamItems(tab){
-  return notamFeaturesForTab(tab).filter(f => notamPassesFilter(f, tab)
-    && unifiedSearchMatches((f.properties || {}).number, tab));
+function unifiedWarnItems(tab, ignoreDate){
+  const uf = unifiedHasFilters(tab) ? unifiedFilters[tab] : null;
+  return unifiedWarnScope(tab).filter(it => !uf || (!uf.bureausOff.has(it.bureau)
+    && (ignoreDate || !uf.dates.size || [...uf.dates].some(d => unifiedValidOnDate({ kind: 'warn', it }, d)))
+    && (!uf.q || notamSearchNorm(it.own_id || it.title || '').includes(uf.q))));
+}
+function unifiedNotamItems(tab, ignoreDate){
+  if (!unifiedHasFilters(tab)) return notamFeaturesForTab(tab).filter(f => notamPassesFilter(f, tab));   // Active・Upcoming は NOTAM タブと同じ
+  const uf = unifiedFilters[tab];
+  return unifiedNotamScope(tab).filter(f => notamFirMatches(f, uf.firsOff) && uf.issuers.has(notamIssuerKey(f.properties || {}))
+    && (ignoreDate || !uf.dates.size || notamValidOnDates(f, uf.dates)) && notamNumberMatches(f, uf.q));
 }
 // 並べる時刻(ミリ秒)。航行警報は有効期間の始め(無ければ掲載日)、NOTAM は B)項(valid_start)
 function unifiedWarnTime(it){
@@ -6198,32 +6250,66 @@ function unifiedWarnTime(it){
   const t = Date.parse(it.date || ''); return isNaN(t) ? 0 : t;
 }
 function unifiedNotamTime(f){ const t = Date.parse((f.properties || {}).valid_start || ''); return isNaN(t) ? 0 : t; }
-function unifiedCard(x){
-  const div = x.kind === 'warn' ? makeWarnCard(x.it) : makeNotamCard(x.f);
-  const title = div.querySelector('.wtitle');
-  if (title) title.insertAdjacentHTML('beforebegin', x.kind === 'warn'
-    ? '<span class="src-tag warn">航行警報</span>' : '<span class="src-tag notam">NOTAM</span>');
-  return div;
+const unifiedCard = x => x.kind === 'warn' ? makeWarnCard(x.it) : makeNotamCard(x.f);
+
+// 絞り込みのチェックボックス(海事局・FIR・発行元)。選択肢は今のタブにあるものだけ(件数つき)。並びは各タブと同じ
+function unifiedFilterOptions(tab){
+  const uf = unifiedFilters[tab];
+  const warns = unifiedWarnScope(tab), notams = unifiedNotamScope(tab);
+  const count = (arr, keyOf) => { const m = new Map(); arr.forEach(x => [].concat(keyOf(x)).forEach(k => k && m.set(k, (m.get(k) || 0) + 1))); return m; };
+  const bc = count(warns, it => it.bureau);
+  const bureaus = [...bc.keys()].sort((a, b) => {
+    const ia = BUREAU_SITE_ORDER.indexOf(a), ib = BUREAU_SITE_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b, 'ja');
+  });
+  const fc = count(notams.filter(f => uf.issuers.has(notamIssuerKey(f.properties || {}))), notamFirCodes);
+  const firs = [...fc.keys()].sort();
+  const ic = count(notams.filter(f => notamFirMatches(f, uf.firsOff)), f => notamIssuerKey(f.properties || {}));
+  const labels = new Map(notams.map(f => [notamIssuerKey(f.properties || {}), notamIssuerLabel(f.properties || {})]));
+  const rank = k => { const i = NOTAM_ISSUER_DEFAULT.indexOf(k); return i < 0 ? 99 : i; };
+  const issuers = [...ic.keys()].sort((a, b) => rank(a) - rank(b) || (labels.get(a) || '').localeCompare(labels.get(b) || '', 'ja'));
+  const paint = (kind, title, keys, counts, isOn, labelOf, empty) => {
+    $('#ufList-' + kind).innerHTML = keys.map(k => `<label class="check-row"><input type="checkbox" data-uf="${kind}" data-uf-key="${esc(k)}" ${isOn(k) ? 'checked' : ''}> ${esc(labelOf(k))}<span class="issuer-n">${counts.get(k)}</span></label>`).join('')
+      || `<div style="margin-top:6px;color:var(--text-faint);">${empty}</div>`;
+    const on = keys.filter(isOn);
+    const sum = $('#ufSummary-' + kind);
+    sum.textContent = `${title}: ` + (kind === 'issuer'
+      ? (on.length === keys.length && keys.length ? 'すべて' : on.length ? on.map(labelOf).join('・') : 'なし')
+      : checkSummary(keys, on));
+    sum.title = sum.textContent;
+  };
+  paint('bureau', '海事局', bureaus, bc, k => !uf.bureausOff.has(k), k => k, 'このタブに航行警報はありません');
+  paint('fir', 'FIR', firs, fc, k => !uf.firsOff.has(k), k => k, 'このタブにNOTAMはありません');
+  paint('issuer', '発行元', issuers, ic, k => uf.issuers.has(k), k => labels.get(k) || k, 'このタブにNOTAMはありません');
 }
+const UNIFIED_CAL_CTX = {
+  get: () => unifiedFilters[unifiedTab].dates, set: v => { unifiedFilters[unifiedTab].dates = v; },
+  items: () => [...unifiedWarnItems(unifiedTab, true).map(it => ({ kind: 'warn', it })), ...unifiedNotamItems(unifiedTab, true).map(f => ({ kind: 'notam', f }))],
+  validOn: unifiedValidOnDate, apply: () => renderUnifiedList(),
+};
 function renderUnifiedList(){
   const container = $('#unifiedList');
   if (!container) return;
   container.innerHTML = '';
-  const useWarn = $('#unifiedSrcWarn').checked, useNotam = $('#unifiedSrcNotam').checked;
   ['active', 'upcoming', 'archive', 'all'].forEach(t => {
-    const n = (useWarn ? unifiedWarnItems(t).length : 0) + (useNotam ? unifiedNotamItems(t).length : 0);
-    $('#unifiedCount' + t[0].toUpperCase() + t.slice(1)).textContent = n;
+    $('#unifiedCount' + t[0].toUpperCase() + t.slice(1)).textContent = unifiedWarnItems(t).length + unifiedNotamItems(t).length;
   });
-  const warns = unifiedWarnItems(unifiedTab), notams = unifiedNotamItems(unifiedTab);
-  $('#unifiedNWarn').textContent = warns.length;
-  $('#unifiedNNotam').textContent = notams.length;
-  const searchOn = unifiedTab === 'archive' || unifiedTab === 'all';
-  $('#unifiedSearch').style.display = searchOn ? '' : 'none';
-  $('#unifiedBulkRow').classList.toggle('with-search', searchOn);
-  if (searchOn && document.activeElement !== $('#unifiedSearch')) $('#unifiedSearch').value = unifiedSearch[unifiedTab];
+  const on = unifiedHasFilters(unifiedTab);
+  $('#unifiedSearch').style.display = on ? '' : 'none';
+  $('#unifiedDateWrap').style.display = on ? 'inline-flex' : 'none';
+  $('#unifiedFilterRow').style.display = on ? 'block' : 'none';
+  $('#unifiedBulkRow').classList.toggle('with-search', on);
+  if (on){
+    const uf = unifiedFilters[unifiedTab];
+    if (document.activeElement !== $('#unifiedSearch')) $('#unifiedSearch').value = uf.q;
+    $('#unifiedBtnDate').textContent = notamDatesLabel(uf.dates);
+    $('#unifiedBtnDate').title = [...uf.dates].sort().join(', ');
+    $('#unifiedBtnDateClear').style.display = uf.dates.size ? '' : 'none';
+    unifiedFilterOptions(unifiedTab);
+  } else if (calCtx === UNIFIED_CAL_CTX) $('#notamCal').hidden = true;
   unifiedItems = [
-    ...(useWarn ? warns.map(it => ({ kind: 'warn', it, t: unifiedWarnTime(it) })) : []),
-    ...(useNotam ? notams.map(f => ({ kind: 'notam', f, t: unifiedNotamTime(f) })) : []),
+    ...unifiedWarnItems(unifiedTab).map(it => ({ kind: 'warn', it, t: unifiedWarnTime(it) })),
+    ...unifiedNotamItems(unifiedTab).map(f => ({ kind: 'notam', f, t: unifiedNotamTime(f) })),
   ].sort((a, b) => b.t - a.t);
   $('#unifiedEmptyHint').style.display = unifiedItems.length ? 'none' : 'block';
   // NOTAM の一覧と同じく、カードは少しずつ作る(All は数千件)
@@ -6266,9 +6352,10 @@ function selectUnifiedInPanel(kind, key){
   const find = () => unifiedItems.findIndex(x => x.kind === kind && keyOf(x) === key);
   let idx = find();
   if (idx < 0){
-    // 今のタブに無ければ All に切り替えて探す(検索は外す)
-    unifiedTab = 'all'; unifiedSearch.all = '';
-    if (kind === 'warn') $('#unifiedSrcWarn').checked = true; else $('#unifiedSrcNotam').checked = true;
+    // 今のタブに無ければ All に切り替えて探す(All の絞り込みは外す)
+    unifiedTab = 'all';
+    unifiedFilters.all = unifiedNewFilter();
+    if (kind === 'notam'){ const f = notamByKey.get(key); if (f) unifiedFilters.all.issuers.add(notamIssuerKey(f.properties || {})); }
     $$('#unifiedTabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'all'));
     renderUnifiedList();
     idx = find();
@@ -6291,17 +6378,37 @@ function selectUnifiedInPanel(kind, key){
 $$('#unifiedTabs .tab-btn').forEach(btn => btn.addEventListener('click', () => {
   unifiedTab = btn.dataset.tab;
   $$('#unifiedTabs .tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+  if (calCtx === UNIFIED_CAL_CTX) $('#notamCal').hidden = true;   // 日付の選択はタブごと
   renderUnifiedList();
 }));
-['#unifiedSrcWarn', '#unifiedSrcNotam'].forEach(id => $(id).addEventListener('change', renderUnifiedList));
 let unifiedSearchTimer = null;
 $('#unifiedSearch').addEventListener('input', () => {
   clearTimeout(unifiedSearchTimer);
   const tab = unifiedTab;
   unifiedSearchTimer = setTimeout(() => {
-    unifiedSearch[tab] = notamSearchNorm($('#unifiedSearch').value);
+    if (!unifiedHasFilters(tab)) return;
+    unifiedFilters[tab].q = notamSearchNorm($('#unifiedSearch').value);
     if (tab === unifiedTab) renderUnifiedList();
   }, 200);
+});
+$('#unifiedBtnDate').addEventListener('click', e => openCalendar(e, UNIFIED_CAL_CTX, $('#unifiedDateWrap')));
+$('#unifiedBtnDateClear').addEventListener('click', () => { calCtx = UNIFIED_CAL_CTX; unifiedFilters[unifiedTab].dates = new Set(); applyNotamArchiveDates(); });
+$('#unifiedFilterRow').addEventListener('change', e => {
+  const kind = e.target.dataset && e.target.dataset.uf;
+  if (!kind || !unifiedHasFilters(unifiedTab)) return;
+  const uf = unifiedFilters[unifiedTab], k = e.target.dataset.ufKey, on = e.target.checked;
+  if (kind === 'issuer'){ if (on) uf.issuers.add(k); else uf.issuers.delete(k); }
+  else { const off = kind === 'bureau' ? uf.bureausOff : uf.firsOff; if (on) off.delete(k); else off.add(k); }
+  renderUnifiedList();
+});
+$('#unifiedFilterRow').addEventListener('click', e => {
+  const all = e.target.closest('[data-uf-all]'), none = e.target.closest('[data-uf-none]');
+  if (!(all || none) || !unifiedHasFilters(unifiedTab)) return;
+  const kind = (all || none).dataset.ufAll || (all || none).dataset.ufNone, uf = unifiedFilters[unifiedTab];
+  const keys = $$(`#ufList-${kind} input[data-uf]`).map(c => c.dataset.ufKey);
+  if (kind === 'issuer') keys.forEach(k => all ? uf.issuers.add(k) : uf.issuers.delete(k));
+  else { const off = kind === 'bureau' ? uf.bureausOff : uf.firsOff; keys.forEach(k => all ? off.delete(k) : off.add(k)); }
+  renderUnifiedList();
 });
 function bulkSetUnifiedVisibility(visible){
   let notamChanged = false;
@@ -6367,7 +6474,7 @@ $$('.mode-tabs .mode-tab').forEach(btn=>{
 // 2026-09-29: 起動処理(モード選択・データの自動接続)は、key入力画面で正しいkeyが入ってから
 // startApp() でまとめて行う(下の key入力画面 の節)。
 function startApp(){
-enterMode('auto');
+enterMode('unified');   // 統合タブで始める(ユーザー指示)
 
 // Zero-click connect: if the page was opened with ?geojson=<url> (e.g. by
 // start_msa_loop.bat opening http://127.0.0.1:8743/geoplot-mil.html?geojson=msa_out/military.geojson
