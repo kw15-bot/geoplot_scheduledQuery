@@ -347,11 +347,23 @@ def _route_chains(g, idx):
     return chains
 
 
+# 2026-12-17: 地点名の途中で改行された本文(A6564/26「…-SUN⏎PU-ADMUX-…」= SUNPU)。改行の前後が英字だけで、
+# つなげた名前が索引にあるときだけつなぐ(別々の地点名・普通の単語はそのまま)
+_SPLIT_NAME = re.compile(r"\b([A-Z]{1,4})[ \t]*\r?\n[ \t]*([A-Z]{1,4})\b")
+
+
+def join_split_names(e_text, idx):
+    if not idx or not e_text:
+        return e_text or ""
+    return _SPLIT_NAME.sub(lambda m: m[1] + m[2] if idx.by_name.get(m[1] + m[2]) else m[0], e_text)
+
+
 def route_closure_lines(e_text, index=None):
     """閉鎖区間の線 [[[lon, lat], ...], ...]。作れなければ空リスト。"""
     idx = index or load_index()
     if not idx:
         return []
+    e_text = join_split_names(e_text, idx)
     lines = []
     seg_routes = {r for r, _, _ in find_closures(e_text)}
     for r in find_whole_closures(e_text):          # 区間の指定が無い航空路は、索引にある線を全部描く
@@ -409,7 +421,7 @@ def named_center_circles(e_text, index=None):
     idx = index or load_index()
     if not idx:
         return []
-    t = _normalize(e_text)
+    t = _normalize(join_split_names(e_text, idx))
     found = []
     for pat in _NAMED_CIRCLES:
         for m in pat.finditer(t):
