@@ -188,8 +188,8 @@ body.qwen-open .qwen-panel{display:block;}
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 1L9 9M9 1L1 9' stroke='%23111' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E") center/10px 10px no-repeat;}
 @media (max-width:700px){ .notam-search{padding:2px 6px;} }   /* 文字は PC と同じ 12px(ユーザー指示) */
 /* 検索窓があるとき(Archive・All)は、同じ列に収めるため PDF ボタンを「PDF」だけにし、ボタンの左右の余白を少し詰める(ユーザー指示: PDF は下げない) */
-#notamBulkVisRow.with-search .pdf-lbl-long,#bulkVisRow.with-search .pdf-lbl-long{display:none;}
-#notamBulkVisRow.with-search .btn.small,#bulkVisRow.with-search .btn.small{padding:5px 5px;}
+#notamBulkVisRow.with-search .pdf-lbl-long,#bulkVisRow.with-search .pdf-lbl-long,#unifiedBulkRow.with-search .pdf-lbl-long{display:none;}
+#notamBulkVisRow.with-search .btn.small,#bulkVisRow.with-search .btn.small,#unifiedBulkRow.with-search .btn.small{padding:5px 5px;}
 .notam-cal{position:fixed;z-index:1200;width:280px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:12px 12px 10px;font-family:var(--mono);}
 .notam-cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
 .notam-cal-head .m{font-size:14px;font-weight:600;color:var(--text);}
@@ -270,10 +270,10 @@ textarea::placeholder{color:var(--text-faint);}
 .btn:disabled{opacity:.4;cursor:not-allowed;}
 .btn-row{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px;}
 /* 全表示/全非表示の並びの「表示中をPDF」は右端に寄せる(v3.8.5) */
-#btnPdfVisible,#notamBtnPdfVisible{margin-left:auto;}
+#btnPdfVisible,#notamBtnPdfVisible,#unifiedBtnPdfVisible{margin-left:auto;}
 /* この並び(全表示/全非表示・日付選択・表示中をPDF)は1列に収めるため、ボタンの間と左右の余白を少し詰める(両モード共通) */
-#bulkVisRow,#notamBulkVisRow{gap:4px;}
-#bulkVisRow .btn.small,#notamBulkVisRow .btn.small{padding:5px 7px;}
+#bulkVisRow,#notamBulkVisRow,#unifiedBulkRow{gap:4px;}
+#bulkVisRow .btn.small,#notamBulkVisRow .btn.small,#unifiedBulkRow .btn.small{padding:5px 7px;}
 
 /* PDF export entry points (results card + popups) share this red accent + icon. */
 .btn-pdf{color:var(--red);border-color:var(--red);}
@@ -777,7 +777,6 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
       <button class="mode-tab active" data-mode="unified">統合</button>
       <button class="mode-tab" data-mode="auto">航行警報</button>
       <button class="mode-tab" data-mode="notam">NOTAM</button>
-      <button class="mode-tab" data-mode="manual">手動</button>
     </div>
     <!-- v4.4.3: 報道は地図のモードとは別の囲みに離して置く(ユーザー指示) -->
     <div class="mode-tabs mode-tabs-news" id="modeTabsNews">
@@ -972,6 +971,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
         </span>
         <input type="search" class="notam-search" id="unifiedSearch" style="display:none;" placeholder="番号検索" title="航行警報・NOTAM の番号で検索(例 琼航警270/26、A1234/26)"
                aria-label="番号で検索" autocomplete="off" spellcheck="false">
+        <button class="btn small ghost btn-pdf" id="unifiedBtnPdfVisible" title="今の地図の範囲に表示している航行警報・NOTAMをまとめてPDFにする">表示中をPDF</button>
       </div>
       <!-- Archive・All の絞り込み(統合タブだけの設定。航行警報・NOTAM タブの絞り込みとは別)。海事局は航行警報、FIR・発行元は NOTAM に効く -->
       <div class="notam-filters" id="unifiedFilterRow" style="display:none;margin-bottom:6px;">
@@ -1210,7 +1210,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v5.9.4';
+const APP_VERSION = 'v5.9.5';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1322,6 +1322,7 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
+// v5.9.5 (2026-12-17): 統合タブにも「表示中をPDF」(地図の範囲に表示中の航行警報と NOTAM をまとめて1つのPDF。航行警報が先)。手動タブをやめた(タブのボタンだけ外し、中の仕組みは残す。ユーザー指示)
 // v5.9.4 (2026-12-17): 「統合」タブを追加し、起動時はここから。航行警報と NOTAM を1つの一覧(開始時刻の新しい順)と地図に。カードは各タブと同じ。Archive・All に海事局・FIR・発行元・日付・番号の絞り込み(統合だけの設定。一覧だけに効く)。地図で触ったものは、その状態のタブのカードを出す。
 // v5.9.3 (2026-12-12): スマホ縦(上下配置)で地図の図形をタップしても一覧へスクロールしない(地図とポップアップが画面外へ動いて固まって見えた)。ポップアップは上のボタン列の下に収め、高さを地図内に制限(×が押せない問題)。一覧カードは content-visibility で描画を省略、NOTAM カードは40件ずつ分割描画。
 // v5.9.2 (2026-12-12): スマホの横向きも、開いたときと「全体表示」を縦向きと同じ縮尺 4 に。上のボタン列に大連市が隠れないよう地図を12px下へ。
@@ -3342,7 +3343,7 @@ $('#btnPdfGenerate').addEventListener('click', generatePdf);
 --------------------------------------------------------------- */
 const MULTI_STATUS_LABEL = { active:'Active', notice:'Upcoming', upcoming:'Upcoming', archive:'Archive', unknown:'期間不明' };
 const MULTI_STATUS_ORDER = { active:0, unknown:1, notice:2, upcoming:2, archive:3 };
-const MULTI_PDF_TITLE = { auto:'航行警報海域', notam:'NOTAM' };
+const MULTI_PDF_TITLE = { auto:'航行警報海域', notam:'NOTAM', unified:'航行警報・NOTAM' };
 const MULTI_PDF_SEP = '-----';
 // いま地図に描かれている航行警報(地図に表示ON、かつ図形が地図のレイヤーに載っているもの)
 function msaDrawnItems(){
@@ -3350,19 +3351,20 @@ function msaDrawnItems(){
     .filter(it => it._shapes && it._shapes.some(s => msaLayer.hasLayer(s)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 }
+// v5.9.5: 統合タブ(mode 'unified')は、地図に描かれている航行警報と NOTAM の両方(航行警報が先)
 function multiPdfEntries(mode){
-  const list = mode === 'notam'
-    ? notamDrawnFeatures().map(f => {
+  const notams = () => notamDrawnFeatures().map(f => {
         const p = f.properties || {};
         return { heading: notamHeading(f), status: notamStateTab(f), body: p.raw_text || notamHeading(f),
           bounds: () => L.geoJSON(notamForLeaflet(f)).getBounds() };
-      })
-    : msaDrawnItems().map(it => {
+      });
+  const warns = () => msaDrawnItems().map(it => {
         const refMatch = (it.title || '').match(REF_NUM_RE);
         return { heading: it.title, status: getValidityStatus(it),
           body: it.raw_text ? (refMatch ? refMatch[0] + ',' : '') + it.raw_text : it.title,
           bounds: () => L.featureGroup(it._shapes.filter(s => msaLayer.hasLayer(s))).getBounds() };
       });
+  const list = mode === 'notam' ? notams() : mode === 'unified' ? warns().concat(notams()) : warns();
   // 並びは Active → 期間不明 → Upcoming → Archive(同じ状態の中は一覧と同じ順)
   return list.map((e, i) => ({ ...e, i })).sort((a, b) =>
     ((MULTI_STATUS_ORDER[a.status] ?? 9) - (MULTI_STATUS_ORDER[b.status] ?? 9)) || a.i - b.i);
@@ -3387,7 +3389,8 @@ function openMultiPdfPanel(mode){
 }
 $('#btnPdfVisible').addEventListener('click', ()=> openMultiPdfPanel('auto'));
 $('#notamBtnPdfVisible').addEventListener('click', ()=> openMultiPdfPanel('notam'));
-[$('#btnPdfVisible'), $('#notamBtnPdfVisible')].forEach(b => { b.innerHTML = PDF_ICON_SVG + '<span class="pdf-lbl-long">表示中を</span>PDF'; });
+$('#unifiedBtnPdfVisible').addEventListener('click', ()=> openMultiPdfPanel('unified'));
+[$('#btnPdfVisible'), $('#notamBtnPdfVisible'), $('#unifiedBtnPdfVisible')].forEach(b => { b.innerHTML = PDF_ICON_SVG + '<span class="pdf-lbl-long">表示中を</span>PDF'; });
 
 function pmEl(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
@@ -3419,8 +3422,9 @@ async function generateMultiPdf(){
   const restyled = [];
   // NOTAMは下で赤く描き直すので、そのとき新しく付くラベルも隠れるよう、ページ全体のクラスで隠す
   if (!pdfWithLabels()) document.body.classList.add('pdf-capturing');
+  const withNotam = mode === 'notam' || mode === 'unified', withWarn = mode !== 'notam';
   try {
-    if (mode === 'notam'){
+    if (withNotam){
       await syncOverlayLayers();     // 航空路など、チェックの入った参考レイヤーを描き終えてから撮る(赤い図形はその上に描く)
       const feats = notamDrawnFeatures();
       notamLayer.clearLayers();
@@ -3430,7 +3434,8 @@ async function generateMultiPdf(){
           fillColor: activeColor.fill, fillOpacity: 0.14, opacity: 0.9 }));
         g.addTo(notamLayer);
       }
-    } else {
+    }
+    if (withWarn){
       msaDrawnItems().forEach(it => it._shapes.forEach(sh => {
         if (!msaLayer.hasLayer(sh) || !sh.setStyle) return;
         restyled.push([sh, { color: sh.options.color, fillColor: sh.options.fillColor, opacity: sh.options.opacity }]);
@@ -3484,7 +3489,7 @@ async function generateMultiPdf(){
     doc.addImage(mapCanvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin + (cw - finalW) / 2, y, finalW, finalH);
 
     const now = new Date(), pad = n => String(n).padStart(2, '0');
-    const fname = `${mode === 'notam' ? 'NOTAM' : '航行警報'}_${bodies.length}items_${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}.pdf`;   // v5.7.3: 航行警報は日本語名(主に Chrome で使う。ユーザー指示)
+    const fname = `${mode === 'notam' ? 'NOTAM' : mode === 'unified' ? '航行警報・NOTAM' : '航行警報'}_${bodies.length}items_${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}.pdf`;   // v5.7.3: 航行警報は日本語名(主に Chrome で使う。ユーザー指示)
     doc.save(fname);
     logLine(`PDFを生成しました: ${fname}`, 'l-ok');
     closePdfPanel();
@@ -3495,7 +3500,7 @@ async function generateMultiPdf(){
     box.remove();
     document.body.classList.remove('pdf-capturing');
     restyled.forEach(([sh, prev]) => sh.setStyle(prev));
-    if (mode === 'notam') rebuildNotamMapLayer();
+    if (withNotam) rebuildNotamMapLayer();
     hidden.forEach((e, i) => e.style.display = prevDisplay[i]);
     btn.disabled = false;
     btn.textContent = originalLabel;
