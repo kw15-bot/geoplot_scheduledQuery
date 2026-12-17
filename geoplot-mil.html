@@ -6352,11 +6352,25 @@ function selectUnifiedInPanel(kind, key){
   const find = () => unifiedItems.findIndex(x => x.kind === kind && keyOf(x) === key);
   let idx = find();
   if (idx < 0){
-    // 今のタブに無ければ All に切り替えて探す(All の絞り込みは外す)
-    unifiedTab = 'all';
-    unifiedFilters.all = unifiedNewFilter();
-    if (kind === 'notam'){ const f = notamByKey.get(key); if (f) unifiedFilters.all.issuers.add(notamIssuerKey(f.properties || {})); }
-    $$('#unifiedTabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'all'));
+    // 今のタブに無ければ、その警報・NOTAM の状態のタブ(Active・Upcoming・Archive)に切り替える(ユーザー指示)。
+    // Archive で絞り込み(海事局・FIR・発行元・日付・番号)に外されていたら、外している分だけ戻す
+    const it = kind === 'warn' ? warningsByUrl.get(key) : null, f = kind === 'notam' ? notamByKey.get(key) : null;
+    if (!it && !f) return;
+    const tab = it ? ({ archive: 'archive', notice: 'upcoming' }[getValidityStatus(it)] || 'active') : notamStateTab(f);
+    unifiedTab = tab;
+    if (unifiedHasFilters(tab)){
+      const uf = unifiedFilters[tab], x = it ? { kind: 'warn', it } : { kind: 'notam', f };
+      if (uf.dates.size && ![...uf.dates].some(d => unifiedValidOnDate(x, d))) uf.dates = new Set();
+      if (it){
+        uf.bureausOff.delete(it.bureau);
+        if (uf.q && !notamSearchNorm(it.own_id || it.title || '').includes(uf.q)) uf.q = '';
+      } else {
+        if (!notamFirMatches(f, uf.firsOff)) uf.firsOff = new Set();
+        uf.issuers.add(notamIssuerKey(f.properties || {}));
+        if (!notamNumberMatches(f, uf.q)) uf.q = '';
+      }
+    }
+    $$('#unifiedTabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
     renderUnifiedList();
     idx = find();
     if (idx < 0) return;
