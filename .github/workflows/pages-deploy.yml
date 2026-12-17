@@ -57,30 +57,63 @@ jobs:
           git archive FETCH_HEAD -- notam_out msa_out news_out | tar -x -C _site
           touch _site/.nojekyll
           # 2026-12-07: レポートのページ(reports.html)が日付を選べるよう、レポートのファイル名の一覧を作る(中身は暗号化のまま)
-          python3 -c "import json,pathlib,datetime as d; r=pathlib.Path('_site'); json.dump({**{x: sorted(f.name for f in (r/x).glob('*.md.enc')) for x in ('notam_out/reports','msa_out/reports','news_out/reports')}, 'generated': d.datetime.now(d.timezone(d.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M JST')}, open(r/'reports_index.json','w'))"
+          python3 -c "import json,pathlib,datetime as d; r=pathlib.Path('_site'); json.dump({**{x: sorted(f.name for f in (r/x).glob('*.md.enc')) for x in ('notam_out/reports','msa_out/reports','news_out/reports')}, 'generated': d.datetime.now(d.timezone(d.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M JST'), 'build': '${{ github.run_id }}-${{ github.run_attempt }}'}, open(r/'reports_index.json','w'))"
           du -sh _site
 
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - id: upload
+        uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-      # 2026-12-17: アップロード直後に deploy-pages が成果物を探すと、まだ一覧に出ず「No artifacts named "github-pages"」で
-      # 失敗することがある(1日に約30回、公開が10〜20分遅れていた)。成果物自体はできているので、少し待ってやり直す
-      - id: deploy1
-        continue-on-error: true
-        uses: actions/deploy-pages@v4
-      - name: Wait before retry
-        if: steps.deploy1.outcome == 'failure'
-        run: sleep 20
-      - id: deploy2
-        if: steps.deploy1.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/deploy-pages@v4
-      - name: Wait before last retry
-        if: steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
-        run: sleep 60
-      - id: deploy3
-        if: steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
-        uses: actions/deploy-pages@v4
+
+      # 2026-12-17: actions/deploy-pages をやめ、同じ API を直接呼ぶ。理由は2つ(HANDOFF_NOTAM.md 2026-12-17):
+      #   1. deploy-pages は公開の版(pages_build_version)に main のコミット(GITHUB_SHA)を使う。データは data ブランチなので、
+      #      main が変わらない間は毎回同じ版になる。12/17 朝は「成功」が2時間以上続いたのに公開サイトが 06:12 のままだった
+      #   2. アップロード直後の成果物一覧に出ず「No artifacts named "github-pages"」で失敗することがある(1日約30回)
+      #   版は「コミット-実行番号-試行」で毎回変え、成果物は upload の出力の ID を直接使う
       - id: deployment
-        run: echo "page_url=${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy3.outputs.page_url }}" >> "$GITHUB_OUTPUT"
+        uses: actions/github-script@v7
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+          BUILD_VERSION: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          script: |
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const idToken = await core.getIDToken();
+            let dep;
+            for (let i = 0; ; i++) {
+              try {
+                dep = (await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
+                  ...context.repo, artifact_id: Number(process.env.ARTIFACT_ID),
+                  pages_build_version: process.env.BUILD_VERSION, oidc_token: idToken })).data;
+                break;
+              } catch (e) {
+                if (i >= 3) throw e;
+                core.warning(`deployment create failed (${e.status}), retry`);
+                await sleep(15000 * (i + 1));
+              }
+            }
+            const id = dep.id || (dep.status_url || '').split('/').pop();
+            core.info(`deployment ${id} version ${process.env.BUILD_VERSION}`);
+            core.setOutput('page_url', dep.page_url);
+            const bad = ['deployment_failed', 'deployment_perms_error', 'deployment_content_failed', 'deployment_cancelled', 'deployment_lost'];
+            const t0 = Date.now();
+            while (Date.now() - t0 < 10 * 60e3) {
+              await sleep(5000);
+              let st;
+              try { st = (await github.request('GET /repos/{owner}/{repo}/pages/deployments/{id}', { ...context.repo, id })).data.status; }
+              catch (e) { core.warning(`status ${e.status}`); continue; }
+              if (st === 'succeed') { core.info('Reported success!'); return; }
+              if (bad.includes(st)) throw new Error(`deployment ${st}`);
+            }
+            throw new Error('deployment timed out');
+
+      # 2026-12-17: 公開サイトが本当に今回の版に切り替わったかを、reports_index.json の build で確かめる(キャッシュ回避の ?v=)。
+      # 古いままが続いたら ntfy に知らせる(pages_check.py)。確認できなくても公開自体は失敗にしない
+      - name: Check the live site switched
+        continue-on-error: true
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || secrets.NTFY_TOPICS }}
+          EXPECT_BUILD: ${{ github.run_id }}-${{ github.run_attempt }}
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: python3 pages_check.py   # 最初の checkout(main)にある
