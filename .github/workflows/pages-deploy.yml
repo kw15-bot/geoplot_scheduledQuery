@@ -54,6 +54,7 @@ jobs:
           mkdir _site
           git ls-files -z | grep -zv '^\.github/' | grep -zvE '^(notam_out|msa_out|news_out)/|^layers/webpush_vapid' | xargs -0 cp --parents -t _site   # 通知の鍵(暗号化済み)は公開しない
           git fetch --depth=1 origin data
+          echo "DATA_SHA=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"   # 公開の版に使う(下)
           git archive FETCH_HEAD -- notam_out msa_out news_out | tar -x -C _site
           touch _site/.nojekyll
           # 2026-12-07: レポートのページ(reports.html)が日付を選べるよう、レポートのファイル名の一覧を作る(中身は暗号化のまま)
@@ -66,35 +67,42 @@ jobs:
         with:
           path: _site
 
-      # 2026-12-17: actions/deploy-pages をやめ、同じ API を直接呼ぶ。理由は2つ(HANDOFF_NOTAM.md 2026-12-17):
+      # 2026-12-17: 公開は API を直接呼ぶ(HANDOFF_NOTAM.md 2026-12-17)。理由:
       #   1. deploy-pages は公開の版(pages_build_version)に main のコミット(GITHUB_SHA)を使う。データは data ブランチなので、
       #      main が変わらない間は毎回同じ版になる。12/17 朝は「成功」が2時間以上続いたのに公開サイトが 06:12 のままだった
       #   2. アップロード直後の成果物一覧に出ず「No artifacts named "github-pages"」で失敗することがある(1日約30回)
-      #   版は「コミット-実行番号-試行」で毎回変え、成果物は upload の出力の ID を直接使う
-      - id: deployment
+      #   版は data ブランチのコミット(DATA_SHA。データが変わるたびに変わる)。任意の文字列(コミット-実行番号)は 404 で断られた
+      #   (版はリポジトリのコミットである必要がある)。DATA_SHA が断られたら main のコミットで出す。
+      #   それでも失敗したら、下の deploy-pages(今までの方法)で出す。公開が止まらないようにするため
+      - id: direct
+        continue-on-error: true
         uses: actions/github-script@v7
         env:
           ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
-          BUILD_VERSION: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         with:
           script: |
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const idToken = await core.getIDToken();
-            let dep;
-            for (let i = 0; ; i++) {
-              try {
-                dep = (await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
-                  ...context.repo, artifact_id: Number(process.env.ARTIFACT_ID),
-                  pages_build_version: process.env.BUILD_VERSION, oidc_token: idToken })).data;
-                break;
-              } catch (e) {
-                if (i >= 3) throw e;
-                core.warning(`deployment create failed (${e.status}), retry`);
-                await sleep(15000 * (i + 1));
+            let dep, used;
+            const versions = [process.env.DATA_SHA, context.sha].filter(Boolean);
+            for (const v of versions) {
+              for (let i = 0; i < 2 && !dep; i++) {
+                try {
+                  dep = (await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
+                    ...context.repo, artifact_id: Number(process.env.ARTIFACT_ID),
+                    pages_build_version: v, oidc_token: idToken })).data;
+                  used = v;
+                } catch (e) {
+                  core.warning(`deployment create failed (${e.status}) version ${v}`);
+                  if (e.status === 404 || e.status === 400 || e.status === 422) break;   // この版は断られた → 次の版
+                  await sleep(15000);
+                }
               }
+              if (dep) break;
             }
+            if (!dep) throw new Error('deployment create failed');
             const id = dep.id || (dep.status_url || '').split('/').pop();
-            core.info(`deployment ${id} version ${process.env.BUILD_VERSION}`);
+            core.info(`deployment ${id} version ${used}`);
             core.setOutput('page_url', dep.page_url);
             const bad = ['deployment_failed', 'deployment_perms_error', 'deployment_content_failed', 'deployment_cancelled', 'deployment_lost'];
             const t0 = Date.now();
@@ -107,6 +115,14 @@ jobs:
               if (bad.includes(st)) throw new Error(`deployment ${st}`);
             }
             throw new Error('deployment timed out');
+      - name: Wait before fallback
+        if: steps.direct.outcome == 'failure'
+        run: sleep 20
+      - id: fallback
+        if: steps.direct.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+      - id: deployment
+        run: echo "page_url=${{ steps.direct.outputs.page_url || steps.fallback.outputs.page_url }}" >> "$GITHUB_OUTPUT"
 
       # 2026-12-17: 公開サイトが本当に今回の版に切り替わったかを、reports_index.json の build で確かめる(キャッシュ回避の ?v=)。
       # 古いままが続いたら ntfy に知らせる(pages_check.py)。確認できなくても公開自体は失敗にしない
