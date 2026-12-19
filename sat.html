@@ -6,7 +6,7 @@
 <title>撮像状況</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- 統合情報表示(geoplot-mil.html)の「撮像状況」タブの中身。geoplot-mil.html の中に枠(iframe)で入れて使う。
-     元は Commercial-Explorer- リポジトリの index.html(v1.9.9)。見出し(題名・版数・最終収集)は統合情報表示の側に出す -->
+     元は Commercial-Explorer- リポジトリの index.html(v1.9.9)。データと収集は ASATTE-RIGHT リポジトリ。見出し(題名・版数・最終収集)は統合情報表示の側に出す -->
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Serif+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -679,7 +679,7 @@ function updateRangeLabel(){
   $('#rangeErr').style.display = 'none';
 }
 // 期間指定は警報現況表示(NOTAM の日付選択)と同じカレンダー: 押すかドラッグで日の範囲を選ぶ(日付は UTC)
-const SAT_DATA_DEFAULT = 'https://raw.githubusercontent.com/kw15-bot/Commercial-Explorer-/main/satellite_out/manifest.json';
+const SAT_DATA_DEFAULT = 'https://raw.githubusercontent.com/kw15-bot/ASATTE-RIGHT/main/satellite_out/manifest.json';   // 撮像一覧(暗号化したものだけ)
 let dataUrl = SAT_DATA_DEFAULT;
 let lastCollectedMs = null;   // manifest.generated_at(最終収集)
 let customDays = null;          // [開始日, 終了日] 'YYYY-MM-DD'
