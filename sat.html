@@ -679,7 +679,9 @@ function updateRangeLabel(){
   $('#rangeErr').style.display = 'none';
 }
 // 期間指定は警報現況表示(NOTAM の日付選択)と同じカレンダー: 押すかドラッグで日の範囲を選ぶ(日付は UTC)
-const SAT_DATA_DEFAULT = 'https://raw.githubusercontent.com/kw15-bot/ASATTE-RIGHT/main/satellite_out/manifest.json';   // 撮像一覧(暗号化したものだけ)
+// 撮像一覧(暗号化したものだけ)。公開側は d/ の下に、元の名前から鍵で作った分からない名前で置いてある(pubName)
+const SAT_DATA_ROOT = 'https://raw.githubusercontent.com/kw15-bot/ASATTE-RIGHT/main/';
+const SAT_DATA_DEFAULT = SAT_DATA_ROOT + 'satellite_out/manifest.json';
 let dataUrl = SAT_DATA_DEFAULT;
 let lastCollectedMs = null;   // manifest.generated_at(最終収集)
 let customDays = null;          // [開始日, 終了日] 'YYYY-MM-DD'
@@ -2014,9 +2016,17 @@ async function decryptBoxText(box){
   } catch (e) { throw new Error('復号できません'); }
   return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
 }
-// <url>.enc を読んで復号する(url が .enc で終わっていればそのまま)
+// 元の名前(リポジトリの根からの相対)→ 公開側の名前(HMAC-SHA256(ビューアの鍵, 'asatte:' + 名前) の先頭24桁)
+async function pubName(rel){
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(viewerKey() || ''), { name:'HMAC', hash:'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode('asatte:' + rel)));
+  return [...sig].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
+}
+// url(…/satellite_out/… の元の名前)の公開側の暗号化ファイルを読んで復号する
 async function fetchEncJson(url){
-  const encUrl = /\.enc$/.test(url) ? url : url + '.enc';
+  const root = url.slice(0, url.indexOf('satellite_out/'));
+  const encUrl = root + 'd/' + await pubName(url.slice(root.length));
   const res = await fetch(encUrl, { cache:'no-store' });
   if (!res.ok){ const e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
   return JSON.parse(await decryptBoxText(await res.json()));
