@@ -75,22 +75,6 @@ body{
 .app.mode-unified{display:grid;grid-template-columns:380px 1fr;}   /* 統合(航行警報+NOTAM) */
 .app.mode-news{display:grid;grid-template-columns:1fr;}   /* v4.1.1: 報道は地図なし・一覧を全幅に */
 .app.mode-news .map-wrap{display:none;}
-/* v6.0.0: 統合情報表示。左の縦の切り替え(☰・警報・衛星画像・報道)の分だけ本体を右へ */
-.app{margin-left:66px;width:calc(100vw - 66px);}
-.rail{position:fixed;left:0;top:0;bottom:0;width:66px;background:#25302b;z-index:3500;display:flex;flex-direction:column;align-items:center;padding-top:12px;gap:6px;}
-.rail .rail-menu{width:54px;height:40px;display:flex;align-items:center;justify-content:center;color:#d5ddd8;margin:0 0 10px;cursor:pointer;background:none;border:0;border-radius:9px;padding:0;}
-.rail .rail-menu svg{width:24px;height:24px;}
-.rail .rail-menu:disabled{cursor:default;}
-.rail .rail-tab{width:54px;padding:9px 0 7px;border-radius:9px;color:#b9c4bd;font-family:var(--sans);font-size:10px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;cursor:pointer;}
-.rail .rail-tab svg{width:20px;height:20px;}
-.rail .rail-tab.active{background:rgba(255,255,255,.12);color:#fff;}
-.rail .rail-tab:not(.active):hover{color:#fff;}
-/* 撮像状況(衛星画像)は sat.html を枠で入れる。地図・一覧は sat.html の側 */
-.app.mode-sat{display:grid;grid-template-columns:1fr;}
-.app.mode-sat .map-wrap{display:none;}
-.sat-wrap{display:none;min-height:0;}
-.app.mode-sat .sat-wrap{display:block;}
-.sat-wrap iframe{width:100%;height:100%;border:0;display:block;background:var(--bg-deep);}
 /* v5.7.0: 「Qwen との会話」のパネル。広い画面は地図の右(地図はその分だけ狭くなる)、狭い画面は下半分 */
 .qwen-panel{position:fixed;top:8px;right:8px;bottom:8px;width:360px;z-index:3000;background:#faf9f5;border:1px solid #d0d0d6;
   border-radius:14px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.18);display:none;}   /* v5.7.8: 角を丸く縁取り(浮いたパネル) */
@@ -105,7 +89,7 @@ body.qwen-open .qwen-panel{display:block;}
 .qwen-lock input{box-sizing:border-box;width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid #cfcfd4;border-radius:8px;margin-top:6px;}
 .qwen-lock button[type=submit]{width:100%;margin-top:12px;font:inherit;font-size:15px;cursor:pointer;border-radius:8px;border:1px solid #2f9e58;background:#2f9e58;color:#fff;padding:9px 14px;}
 .qwen-lock .msg{min-height:1.4em;margin-top:10px;font-size:13px;color:#c62828;}
-@media (min-width:1101px){ body.qwen-open .app{width:calc(100vw - 66px - 376px);} }
+@media (min-width:1101px){ body.qwen-open .app{width:calc(100vw - 376px);} }
 /* v5.8.5: スマホの横向き(高さ600px以下の横長)は縦積みにせず PC と同じ横並びにする(ユーザー指示)。
    縦積みは「幅1100px以下 かつ (縦向き または 高さ601px以上)」のときだけ */
 @media (max-width:1100px) and (orientation:portrait), (max-width:1100px) and (min-height:601px){
@@ -118,16 +102,6 @@ body.qwen-open .qwen-panel{display:block;}
   html,body{overflow:auto;}
   .map-wrap{height:46vh;min-height:320px;}
   .app.mode-news{grid-template-rows:52px auto;}
-  .app.mode-sat{grid-template-columns:1fr;grid-template-rows:52px calc(100vh - 52px);height:100vh;overflow:hidden;}
-}
-/* v6.0.0: スマホ(幅700px以下)は、左の縦の切り替えを画面の下の横並びにする */
-@media (max-width:700px){
-  .rail{top:auto;right:0;bottom:0;width:auto;height:56px;flex-direction:row;justify-content:space-around;padding:0 4px;gap:0;}
-  .rail .rail-menu{margin:0;height:48px;}
-  .rail .rail-tab{padding:6px 0 5px;}
-  .app{margin-left:0;width:100vw;padding-bottom:56px;}
-  .app.mode-sat{grid-template-rows:52px calc(100vh - 52px - 56px);height:100vh;}
-  .qwen-panel{bottom:64px!important;}
 }
 
 /* ---------- Header ---------- */
@@ -148,12 +122,6 @@ body.qwen-open .qwen-panel{display:block;}
 /* ヘッダー中央は、タブと右端(版数・通知)の間を空けるだけの空き領域。
    (v1.8.5〜2026-09-29 は「現在有効な警報」のティッカーを流していたが、不要になったので削除) */
 .header-spacer{flex:1;min-width:0;}
-/* v6.0.0: 題名「統合情報表示」の右に「／ 警報状況」などの見出し */
-.brand-sub{font-size:13px;color:var(--text-dim);letter-spacing:.04em;display:flex;align-items:center;white-space:nowrap;}
-.brand-sub .sl{display:inline-block;margin:0 16px 0 0;}
-/* 見出しの右端: タブごとの情報(撮像状況の最終収集) → 版数 → 🔔。版数と🔔はどのタブでも同じ位置 */
-.hdr-info{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);white-space:nowrap;margin-right:6px;}
-.app:not(.mode-sat) .hdr-info{display:none;}
 .notif-wrap{position:relative;}
 .notif-bell{
   position:relative;background:transparent;border:1px solid transparent;border-radius:8px;
@@ -582,8 +550,7 @@ select{
   font-family:var(--mono);font-size:11.5px;color:var(--text-dim);background:transparent;border:none;
   border-radius:8px;padding:7px 14px;cursor:pointer;transition:.12s;white-space:nowrap;
 }
-.mode-tabs-news{display:none!important;}   /* v6.0.0: 報道は左の縦の切り替えへ */
-.app.mode-sat #modeTabs, .app.mode-news #modeTabs{display:none;}
+.mode-tabs-news{margin-left:10px;}
 .mode-tab:hover{color:var(--text);background:var(--panel-raised);}
 .mode-tab.active{background:var(--phosphor);color:#fff;font-weight:700;}
 .mode-tab .tab-n{margin-left:4px;opacity:.8;}
@@ -597,13 +564,8 @@ select{
   .header{gap:6px;padding:0 8px;}
   .brand{white-space:nowrap;flex:1;font-size:14px;letter-spacing:.02em;gap:5px;}   /* v5.8.5: 題名を大きく、空きは題名の右に寄せてタブを右寄せ(ユーザー指示) */
   .header .header-spacer{display:none;}
-  .brand-sub{font-size:11.5px;letter-spacing:0;}
-  .brand-sub .sl{margin-right:4px;}
-  .hdr-info{display:none;}
-  /* v6.0.0: 版数と🔔をどのタブでも同じ位置に(題名を伸ばさず、空きは版数の左に置く) */
-  .brand{flex:none;}
-  .header .header-spacer{display:block;}
-  .mode-tab{font-size:11px;padding:6px 4px;}   /* v6.0.0: 見出しの「／ 警報状況」の分だけ詰める(版数をどのタブでも同じ位置に) */
+  .brand .dot{width:7px;height:7px;}
+  .mode-tab{font-size:11px;padding:6px 7px;}
   .mode-tabs-news{margin-left:0;}
   .app-version{font-size:9px;margin-right:0;}
   .header .notif-bell{padding-left:2px;padding-right:2px;}
@@ -651,7 +613,7 @@ select{
 #newsArticleDoc.ccg .na-date{text-align:center;}
 #newsArticleDoc .na-sub{text-align:center;font-size:14px;color:#555;line-height:1.6;margin:0 0 8px;font-family:Georgia,'Times New Roman',serif;}
 #newsArticleDoc .na-imgerr{font-size:12px;color:#999;border:1px dashed #ccc;padding:10px;text-align:center;}
-.app.mode-manual #rightPanel,.app.mode-notam #rightPanel,.app.mode-unified #rightPanel,.app.mode-news #rightPanel,.app.mode-sat #rightPanel{display:none;}
+.app.mode-manual #rightPanel,.app.mode-notam #rightPanel,.app.mode-unified #rightPanel,.app.mode-news #rightPanel{display:none;}
 /* 報道モード(v4.1.0)。一覧の作りは元サイトにそろえる: 中国海警局は「見出し＋日時」、軍聞社は「見出し＋要約＋【國防訊息】＋民國の日付」 */
 #newsTabs .tab-btn{font-size:11.5px;padding:7px 4px;}
 /* v5.8.6: スマホ(幅700px以下)は報道の5つのタブを全部「上に名前・下に件数」の2段にそろえる(ユーザー指示)。
@@ -808,19 +770,11 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 </div>
 
 <div class="qwen-panel" id="qwenPanel"></div>
-<!-- v6.0.0: 左の縦の切り替え。☰ は「Qwen との会話」(警報状況のときだけ) -->
-<nav class="rail" id="rail">
-  <button class="rail-menu" id="railMenu" type="button" aria-label="メニュー"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <button class="rail-tab active" data-rail="warn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3 2 20h20z"/><path d="M12 9v5M12 17v.5"/></svg>警報</button>
-  <button class="rail-tab" data-rail="sat" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="9" width="6" height="6" transform="rotate(45 12 12)"/><path d="M4 4l4 4M16 16l4 4M15 6l3-3 3 3-3 3M6 15l-3 3 3 3 3-3"/></svg>衛星画像</button>
-  <button class="rail-tab" data-rail="news" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>報道</button>
-</nav>
 <div class="app" id="mainApp">
   <div class="header">
-    <div class="brand"><span id="brandLabel">統合情報表示</span></div>
-    <div class="brand-sub"><span class="sl">／</span><span id="brandSub">警報状況</span></div>
+    <div class="brand"><span class="dot" id="brandDot"></span><span id="brandLabel">警報現況表示</span></div>
     <div class="mode-tabs" id="modeTabs">
-      <button class="mode-tab active" data-mode="unified">全て</button>
+      <button class="mode-tab active" data-mode="unified">統合</button>
       <button class="mode-tab" data-mode="auto">航行警報</button>
       <button class="mode-tab" data-mode="notam">NOTAM</button>
     </div>
@@ -829,7 +783,6 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
       <button class="mode-tab" data-mode="news">報道</button>
     </div>
     <div class="header-spacer"></div>
-    <span class="hdr-info" id="hdrInfo"></span>
     <span class="app-version" id="appVersion"></span>
     <div class="notif-wrap">
       <button id="btnNotifBell" class="notif-bell" title="新着（航行警報・NOTAM・関連サイト）">🔔<span id="notifBadge" class="notif-badge" style="display:none;">0</span></button>
@@ -1111,9 +1064,6 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
   </div>
 
   <!-- CENTER: map -->
-  <!-- v6.0.0: 撮像状況(衛星画像)。初めて開いたときに sat.html を読み込む -->
-  <div class="sat-wrap" id="satWrap"></div>
-
   <div class="map-wrap">
     <div id="map"></div>
     <div class="map-toolbar">
@@ -1260,7 +1210,7 @@ body.dark-mode .warn-item.mil .wtitle{color:#e3a75c;}
 //    lat側は先頭が"-"や文頭など非英数字の直後であることを要求するが、lon側は直前が
 //    lat側の秒の数字に直接くっつく(区切りが無い)ことを前提に、その手前の文字種は
 //    問わない設計にしている。msa_scraper.py側には未反映(手動モード=HTML側のみの対応)。
-const APP_VERSION = 'v6.0.0';
+const APP_VERSION = 'v5.9.6';
 // v5.5.0: PDF に図形のラベル(.poly-label)も出すか。確認画面のチェック「ラベルも出力」(最後の選択を覚える)
 function pdfWithLabels(){ const c = document.getElementById('pdfWithLabels'); return !!(c && c.checked); }
 function pdfHideSelectors(){
@@ -1372,9 +1322,6 @@ function pdfHideSelectors(){
 // v5.6.0: 緑の点(brandDot)で「Qwen との会話」(qwen.html)へ。OSA MAP の切り替えはやめた
 // v5.6.1: 会話で線(航空路の区間など)に直した NOTAM(geometry_source ai-polygon の LineString)も地図・一覧に出す
 // v5.7.0: 緑の点で「Qwen との会話」を、ページを切り替えずに地図の右のパネル(狭い画面は下半分)に開く。もう一度押すと閉じる
-// v6.0.0 (2026-12-19): 統合情報表示。警報現況表示に撮像状況(Commercial-Explorer- のビューア。sat.html)を合わせた。
-//   左の縦の切り替え(☰・警報・衛星画像・報道。スマホは画面の下)。☰ は「Qwen との会話」(警報状況のときだけ。前の緑の点の代わり)。
-//   見出しは「統合情報表示 ／ 警報状況・撮像状況・一般報道」。「統合」タブは「全て」に。版数と🔔はどのタブでも同じ位置(ユーザー指示)
 // v5.9.6 (2026-12-18): 航行警報タブのカードの並びを発表日順から開始時刻の新しい順に(統合タブと同じ。開始時刻が読めないものは発表日。ユーザー指示)
 // v5.9.5 (2026-12-17): 統合タブにも「表示中をPDF」(地図の範囲に表示中の航行警報と NOTAM をまとめて1つのPDF。航行警報が先)。手動タブをやめた(タブのボタンだけ外し、中の仕組みは残す。ユーザー指示)
 // v5.9.4 (2026-12-17): 「統合」タブを追加し、起動時はここから。航行警報と NOTAM を1つの一覧(開始時刻の新しい順)と地図に。カードは各タブと同じ。Archive・All に海事局・FIR・発行元・日付・番号の絞り込み(統合だけの設定。一覧だけに効く)。地図で触ったものは、その状態のタブのカードを出す。
@@ -1507,8 +1454,7 @@ function showQwenLock(panel){
   });
   setTimeout(() => input.focus(), 50);
 }
-// v6.0.0: 緑の点はやめ、左の ☰ で開く。警報状況のときだけ(撮像状況・一般報道では何もしない)
-$('#railMenu').addEventListener('click', ()=> { if (railGroup(currentMode) === 'warn') setQwenPanel(!document.body.classList.contains('qwen-open')); });
+$('#brandDot').addEventListener('click', ()=> setQwenPanel(!document.body.classList.contains('qwen-open')));
 window.addEventListener('message', ev => {
   if (ev.origin === location.origin && ev.data && ev.data.qwen === 'close') setQwenPanel(false);
 });
@@ -6500,43 +6446,11 @@ function bulkSetUnifiedVisibility(visible){
 $('#unifiedBtnBulkShow').addEventListener('click', () => bulkSetUnifiedVisibility(true));
 $('#unifiedBtnBulkHide').addEventListener('click', () => bulkSetUnifiedVisibility(false));
 
-// v6.0.0: 左の縦の切り替え。警報(全て・航行警報・NOTAM・手動) / 衛星画像(sat) / 報道(news)
-let currentMode = 'unified';
-let lastWarnMode = 'unified';   // 「警報」に戻ったとき、前に見ていた警報のタブを出す
-function railGroup(mode){ return mode === 'sat' ? 'sat' : mode === 'news' ? 'news' : 'warn'; }
-const RAIL_TITLE = { warn:'警報状況', sat:'撮像状況', news:'一般報道' };
-$$('#rail .rail-tab').forEach(btn => btn.addEventListener('click', () => {
-  const g = btn.dataset.rail;
-  if (g === railGroup(currentMode)) return;
-  enterMode(g === 'warn' ? lastWarnMode : g);
-}));
-// 撮像状況の sat.html(同じサイトの枠)が使う: 鍵(ページを閉じれば消える)と、見出しの「最終収集」
-window.gpViewerKey = () => viewerKey;
-window.gpSetSatInfo = text => { $('#hdrInfo').textContent = text || ''; };
-function ensureSatFrame(){
-  const wrap = $('#satWrap');
-  if (wrap.querySelector('iframe')) return;
-  const f = document.createElement('iframe');
-  f.title = '撮像状況';
-  const q = new URLSearchParams(location.search);
-  const pass = new URLSearchParams();
-  ['data', 'relay'].forEach(k => { if (q.get(k)) pass.set(k, q.get(k)); });   // 試験用の差し替え
-  f.src = 'sat.html' + (pass.toString() ? '?' + pass : '');
-  wrap.appendChild(f);
-}
 function enterMode(mode){
   const app = $('#mainApp');
-  currentMode = mode;
-  const group = railGroup(mode);
-  if (group === 'warn') lastWarnMode = mode;
-  $$('#rail .rail-tab').forEach(b => b.classList.toggle('active', b.dataset.rail === group));
-  $('#brandSub').textContent = RAIL_TITLE[group];
-  $('#railMenu').disabled = group !== 'warn';
-  if (group !== 'warn' && document.body.classList.contains('qwen-open')) setQwenPanel(false);
-  if (mode === 'sat') ensureSatFrame();
-  app.classList.remove('mode-auto','mode-manual','mode-notam','mode-news','mode-unified','mode-sat');
+  app.classList.remove('mode-auto','mode-manual','mode-notam','mode-news','mode-unified');
   app.classList.add(mode === 'manual' ? 'mode-manual' : mode === 'notam' ? 'mode-notam' : mode === 'news' ? 'mode-news'
-    : mode === 'unified' ? 'mode-unified' : mode === 'sat' ? 'mode-sat' : 'mode-auto');
+    : mode === 'unified' ? 'mode-unified' : 'mode-auto');
   if (mode === 'unified') renderUnifiedList();
   if (mode === 'news') requestAnimationFrame(() => markNewsMore($('#newsList')));   // 隠れている間は切れているか測れないので、表示してから
   $$('.mode-tabs .mode-tab').forEach(btn=> btn.classList.toggle('active', btn.dataset.mode === mode));
@@ -6545,7 +6459,7 @@ function enterMode(mode){
   // Each mode only shows its own shapes on the map. Without this, switching modes left the
   // previous mode's shapes visibly on the map.
   // 報道モード(v4.1.0)は地図に何も出さない(wantLayer なし)
-  const wantLayer = mode === 'manual' ? manualLayerGroup : mode === 'notam' ? notamLayer : (mode === 'news' || mode === 'sat') ? null : msaLayer;
+  const wantLayer = mode === 'manual' ? manualLayerGroup : mode === 'notam' ? notamLayer : mode === 'news' ? null : msaLayer;
   [manualLayerGroup, msaLayer, notamLayer].forEach(lg=>{
     const shouldShow = mode === 'unified' ? (lg === msaLayer || lg === notamLayer) : (lg === wantLayer);   // 統合は両方
     if (shouldShow && !map.hasLayer(lg)) lg.addTo(map);
@@ -6572,8 +6486,6 @@ function enterMode(mode){
     ? '報道モードで開始しました。news_out/news.json を10分ごとに読み込みます。'
     : mode === 'unified'
     ? '統合モードで開始しました。航行警報と NOTAM をまとめて表示します。'
-    : mode === 'sat'
-    ? '撮像状況を表示します。'
     : '自動収集モードで開始しました。?geojson=<URL> 付きで開くとmilitary.geojsonへ自動接続し、10分ごとに自動再取込します。'
   );
 }
@@ -6586,8 +6498,7 @@ $$('.mode-tabs .mode-tab').forEach(btn=>{
 // 2026-09-29: 起動処理(モード選択・データの自動接続)は、key入力画面で正しいkeyが入ってから
 // startApp() でまとめて行う(下の key入力画面 の節)。
 function startApp(){
-{ const t = new URLSearchParams(location.search).get('tab');
-  enterMode(t === 'sat' ? 'sat' : t === 'news' ? 'news' : 'unified'); }   // 統合(全て)タブで始める(ユーザー指示)。?tab=sat / news でそのタブ
+enterMode('unified');   // 統合タブで始める(ユーザー指示)
 
 // Zero-click connect: if the page was opened with ?geojson=<url> (e.g. by
 // start_msa_loop.bat opening http://127.0.0.1:8743/geoplot-mil.html?geojson=msa_out/military.geojson
@@ -6653,7 +6564,30 @@ async function askKey(){
       startApp();
       return;
     }
+    const x = key && await openBox(key);
+    if (x){
+      viewerKey = x.k;
+      $('#keyGate').hidden = true;
+      try { new Function('return (' + x.js + '\n)')()({ css: x.css, satHtml: x.sat, satKey: x.s || key }); }
+      catch (e) { console.error(e); }
+      startApp();
+      return;
+    }
   }
+}
+// p.enc(xbox.py)。開けなければ null
+async function openBox(key){
+  try {
+    const r = await fetch('p.enc', { cache: 'no-cache' });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const u = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), 'PBKDF2', false, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({ name:'PBKDF2', hash:'SHA-256', salt: u(d.salt), iterations: 300000 },
+      base, { name:'AES-GCM', length:256 }, false, ['decrypt']);
+    const pt = await crypto.subtle.decrypt({ name:'AES-GCM', iv: u(d.iv) }, k, u(d.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (_) { return null; }
 }
 // 描画(下地の表示)が済んでから聞く。すぐに prompt() を出すと、白い画面のままダイアログが出ることがある
 setTimeout(askKey, 50);

@@ -79,6 +79,15 @@ jobs:
           rm -f "$RUNNER_TEMP/prev_key.txt"
 
 
+      - name: Update p.enc
+        env:
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          XK: ${{ secrets.XK }}
+        run: |
+          if [ -z "$XK" ] || [ ! -f p.enc ]; then echo "skip"; exit 0; fi
+          pip install -q cryptography
+          python xbox.py rekey
+
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"
