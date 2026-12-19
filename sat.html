@@ -999,7 +999,8 @@ async function loadMgpThumbnail(placeholderEl, f, ask){
   if (!RELAY_URL){ showThumbError(placeholderEl, 'サムネイルの中継が未設定です'); return; }
   if (!getAccessKey()){
     // 押したら聞いて読み込む(ダウンロードと同じパスワード)
-    const msg = showThumbError(placeholderEl, 'サムネイルを表示（パスワードが要ります）');
+    const msg = showThumbError(placeholderEl, '');
+    msg.innerHTML = 'サムネイルを表示<br>（パスワードが要ります）';   // 2行に分ける(ユーザー指示)
     msg.style.cursor = 'pointer';
     // 押した要素をその場で消すと Leaflet が地図のクリックとみなして吹き出しを閉じるので、文字だけ変えて使い回す
     msg.addEventListener('click', ev => {
